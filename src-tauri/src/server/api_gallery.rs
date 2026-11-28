@@ -148,9 +148,32 @@ pub async fn gallery(
         date_to: num("to")?,
         sort: qtext(&q, "sort").unwrap_or_else(|| "new".into()),
     };
-    let (total, mut rows) = app.db.gallery(&g)?;
+    let output_ok = app.paths.output.exists();
+    let (mut total, mut rows) = app.db.gallery(&g)?;
+    // 自動清理硬碟上已不存在的圖片紀錄（output 資料夾存在時才執行，避免外接碟未掛載誤清）
+    if output_ok {
+        for _ in 0..3 {
+            let mut pruned = 0usize;
+            for r in &rows {
+                let p = if g.trash {
+                    trash_path(&app.paths, r)
+                } else {
+                    out_path(&app.paths, r)
+                };
+                if !p.exists() {
+                    app.db.run("UPDATE images SET deleted=2 WHERE id=?", [id_of(r)])?;
+                    pruned += 1;
+                }
+            }
+            if pruned == 0 {
+                break;
+            }
+            let next = app.db.gallery(&g)?;
+            total = next.0;
+            rows = next.1;
+        }
+    }
     for r in rows.iter_mut() {
-        // 檔案被手動搬走或刪掉的，網頁上標「檔案不見了」
         let p = if g.trash {
             trash_path(&app.paths, r)
         } else {
@@ -393,6 +416,9 @@ pub async fn trash_empty(State(app): State<Shared>) -> ApiResult {
 pub async fn prune_missing(State(app): State<Shared>) -> ApiResult {
     let a = app.clone();
     let n = blocking(move || -> Result<usize, super::ApiError> {
+        if !a.paths.output.exists() {
+            return Ok(0);
+        }
         let mut n = 0;
         for r in a.db.q(
             "SELECT id, filename, subfolder, deleted FROM images WHERE deleted IN (0, 1)",

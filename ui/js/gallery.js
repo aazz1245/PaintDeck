@@ -155,7 +155,33 @@ async function loadFacets() {
 }
 
 // ---------------------------------------------------------------- 載入
-export function show() { if (!loaded) reload(); else loadFacets(); }
+let lastAutoPrune = 0;
+async function autoPruneMissing() {
+  const now = Date.now();
+  if (now - lastAutoPrune < 3000) return 0;
+  lastAutoPrune = now;
+  try {
+    const r = await api("/api/gallery/prune_missing", { json: {} });
+    return r?.count || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function show() {
+  if (!loaded) {
+    const pruned = await autoPruneMissing();
+    await reload();
+    if (pruned > 0) toast(`已自動清理 ${pruned} 筆遺失的圖片紀錄`, "ok");
+  } else {
+    loadFacets();
+    const pruned = await autoPruneMissing();
+    if (pruned > 0) {
+      await reload();
+      toast(`已自動清理 ${pruned} 筆遺失的圖片紀錄`, "ok");
+    }
+  }
+}
 export function invalidate() { loaded = false; clearSel(); }  // 恢復原廠、救回之後：下次打開圖庫重新載入
 
 export function onNewImage(rec) {
