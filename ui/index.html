@@ -366,10 +366,21 @@
     </section>
 
     <section class="group" id="upscaleBox" hidden>
-      <span class="lbl" data-silk="UPSCALE">放大</span>
-      <div class="grid2">
+      <span class="lbl" data-silk="UPSCALE">放大流水線</span>
+      <div class="muted sm">固定順序：1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（可任意開關）</div>
+      <label class="check"><input type="checkbox" id="upModelOn" checked> <b>1. 模型放大</b></label>
+      <div class="grid2" id="upModelRow">
         <div><span class="sub">放大模型</span><select id="upModel"></select></div>
         <div><span class="sub">倍率</span><select id="upScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
+      </div>
+      <label class="check"><input type="checkbox" id="upSamOn"> <b>2. SAM 修臉</b><small class="muted">（SAM3 偵測臉部重畫）</small></label>
+      <div id="upSamRow" hidden>
+        <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修臉重繪幅度"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="upNvOn"> <b>3. N 卡放大</b><small class="muted">（RTX VSR Pro）</small></label>
+      <div class="grid2" id="upNvRow" hidden>
+        <div><span class="sub">N 卡倍率</span><select id="upNvScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
+        <div><span class="sub">品質</span><select id="upNvQuality"><option value="ULTRA" selected>ULTRA（最高）</option><option value="HIGH">HIGH（高）</option><option value="MEDIUM">MEDIUM（中）</option><option value="LOW">LOW（低）</option></select></div>
       </div>
       <label class="check" id="upRefineWrap" hidden><input type="checkbox" id="upRefine"> 放大後用 AI 精修細節（較慢，倍率 2 以下建議）</label>
       <div id="upRefineRow" hidden>

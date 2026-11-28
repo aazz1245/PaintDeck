@@ -83,7 +83,35 @@ export async function vary(rec) {
 
 // ---------------------------------------------------------------- 修臉／修手（SAM3 找位置 → 每處裁下來放大重畫 → 貼回）
 const WHAT = { face: "臉", hand: "手", both: "臉和手" };
-export async function detail(rec, what = "face", quiet = false, customDenoise = null) {
+async function runNvUpscaleFromName(name, nv) {
+  const res = await api("/api/generate", {
+    json: {
+      count: 1,
+      params: {
+        mode: "upscale",
+        model: curModel(),
+        init_image: name,
+        prompt: "",
+        negative: "",
+        upscale: { model_on: false, nv_on: true, nv_scale: nv.nv_scale, nv_quality: nv.nv_quality, refine: false, denoise: 0 },
+      },
+    },
+  });
+  for (const j of res.jobs) gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false, mode: "upscale" });
+  gen.renderStrip();
+  toast(`已排進 N 卡放大（RTX VSR Pro ${nv.nv_scale}× / ${nv.nv_quality}）`, "ok");
+}
+
+async function runNvUpscale(rec, nv) {
+  try {
+    const r = await toInput(rec);
+    await runNvUpscaleFromName(r.name, nv);
+  } catch (e) {
+    toast("N 卡放大失敗：" + e.message, "err");
+  }
+}
+
+export async function detail(rec, what = "face", quiet = false, customDenoise = null, nextNv = null) {
   try {
     const p = await fullParams(rec);
     if (["rembg", "xy", "video"].includes(p.mode)) return toast("這張圖不能修細節", "err");
@@ -92,10 +120,29 @@ export async function detail(rec, what = "face", quiet = false, customDenoise = 
     if (!quiet) toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
     const denoise = customDenoise != null ? customDenoise : +($("#detailDenoise")?.value || 0.4);
     const res = await api("/api/detail", { json: { params: p, what, denoise } });
-    track(res.jobs);
-    toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）`, "ok");
+    for (const j of res.jobs) gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false, nextNv });
+    gen.renderStrip();
+    toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）${nextNv ? "，完成後自動接 N 卡放大" : ""}`, "ok");
   } catch (e) {
     toast((quiet ? "自動修臉：" : "") + e.message, quiet ? "" : "err");
+    if (nextNv) await runNvUpscale(rec, nextNv);
+  }
+}
+
+export async function detailFromInput(initObj, what = "face", customDenoise = null, nextNv = null) {
+  try {
+    const p = { ...gen.baseParams(), ...(initObj?.params || {}), init_image: initObj.name };
+    toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
+    const denoise = customDenoise != null ? customDenoise : +($("#upSamDenoise")?.value || $("#detailDenoise")?.value || 0.4);
+    const res = await api("/api/detail", { json: { params: p, what, denoise } });
+    for (const j of res.jobs) gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false, nextNv });
+    gen.renderStrip();
+    toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）${nextNv ? "，完成後自動接 N 卡放大" : ""}`, "ok");
+  } catch (e) {
+    toast("SAM 修臉：" + e.message, "err");
+    if (nextNv) {
+      try { await runNvUpscaleFromName(initObj.name, nextNv); } catch (err) { toast("N 卡放大失敗：" + err.message, "err"); }
+    }
   }
 }
 
@@ -427,7 +474,9 @@ export function onImage(job, rec) {
     const shouldDetail = pInfo?.autoDetail !== undefined ? pInfo.autoDetail : $("#autoDetail")?.checked;
     if (shouldDetail && !["rembg", "xy", "video", "detail"].includes(rec?.mode)) {
       const denoise = pInfo?.detailDenoise != null ? pInfo.detailDenoise : +($("#detailDenoise")?.value || 0.4);
-      detail(rec, "face", true, denoise);
+      detail(rec, "face", true, denoise, pInfo?.nextNv || null);
+    } else if (pInfo?.nextNv && rec?.mode === "detail") {
+      runNvUpscale(rec, pInfo.nextNv);
     }
   }
 }

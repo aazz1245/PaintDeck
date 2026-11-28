@@ -38,7 +38,7 @@ test("play.js onImage 支援所有生成模式（包含放大 upscale）並讀�
   const content = fs.readFileSync(playJsPath, "utf-8");
   assert.ok(content.includes("pInfo?.autoDetail"), "onImage 應優先從 S.pending 的 pInfo 讀取 autoDetail");
   assert.ok(content.includes("![\"rembg\", \"xy\", \"video\", \"detail\"].includes(rec?.mode)"), "onImage 不應限制僅 txt2img/img2img，應支援 upscale 等生成模式自動修臉");
-  assert.ok(content.includes("detail(rec, \"face\", true, denoise)"), "onImage 應呼叫 detail 執行修臉，並傳入模式專屬的 denoise 幅度");
+  assert.ok(content.includes('detail(rec, "face", true, denoise'), "onImage 應呼叫 detail 執行修臉，並傳入模式專屬的 denoise 幅度");
 });
 
 test("模擬驗證各模式獨立保存與還原", () => {

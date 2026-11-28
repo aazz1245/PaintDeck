@@ -20,7 +20,12 @@ test("塗鴉畫布只保留在局部重繪（inpaint）模式顯示", () => {
   assert.match(genJs, /if \(F\("ctrlSketch"\)\) F\("ctrlSketch"\)\.hidden = true;/);
 });
 
-test("放大模式只保留模型放大與 SAM3 自動修臉，隱藏提示詞／模型／LoRA／取樣／AI 精修", () => {
+test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（RTX VSR Pro）可任意開關的有序流水線", () => {
+  assert.match(html, /id="upModelOn"/);
+  assert.match(html, /id="upSamOn"/);
+  assert.match(html, /id="upNvOn"/);
+  assert.match(html, /id="upNvScale"/);
+  assert.match(html, /id="upNvQuality"/);
   assert.match(html, /id="upRefineWrap" hidden/);
   assert.match(genJs, /const hidePrompt = mode === "strip" \|\| mode === "sheet" \|\| isUp;/);
   assert.match(genJs, /setDockVisible\("prompt", !hidePrompt\);/);
@@ -28,7 +33,12 @@ test("放大模式只保留模型放大與 SAM3 自動修臉，隱藏提示詞�
   assert.match(genJs, /if \(F\("modelBox"\)\) F\("modelBox"\)\.hidden = !showAiStack;/);
   assert.match(genJs, /setDockVisible\("lora", showAiStack\);/);
   assert.match(genJs, /setDockVisible\("sampler", showAiStack\);/);
-  assert.match(genJs, /if \(F\("upRefineWrap"\)\) F\("upRefineWrap"\)\.hidden = true;/);
-  assert.match(genJs, /p\.upscale = \{ upscaler: F\("upModel"\)\.value, scale: \+F\("upScale"\)\.value, refine: false, denoise: 0 \};/);
-  assert.match(genJs, /S\.mode === "upscale" \|\| batch \|\| await pe\.beforeGenerate\(\)/);
+  assert.match(genJs, /if \(!modelOn && !samOn && !nvOn\) return toast/);
+  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise, nvCfg\)/);
+  assert.match(genJs, /nextNv: samOn \? nvCfg : null/);
+  const playJs = fs.readFileSync(path.join(root, "ui", "js", "play.js"), "utf8");
+  assert.match(playJs, /else if \(pInfo\?\.nextNv && rec\?\.mode === "detail"\)/);
+  const graphsRs = fs.readFileSync(path.join(root, "src-tauri", "src", "graphs.rs"), "utf8");
+  assert.match(graphsRs, /"RTXVideoSuperResolution"/);
+  assert.match(graphsRs, /"resize_type\.scale": nv_sc/);
 });

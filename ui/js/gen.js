@@ -210,9 +210,9 @@ export function init() {
 
   // 滑桿數值顯示
   const outs = [["denoise", "denoiseOut"], ["ipGrow", "ipGrowOut"], ["ipBlur", "ipBlurOut"], ["ipPad", "ipPadOut"], ["upDenoise", "upDenoiseOut"],
-    ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
+    ["upSamDenoise", "upSamDenoiseOut"], ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
     ["opFeather", "opFeatherOut"], ["detailDenoise", "detailDenoiseOut"]];
-  for (const [i, o] of outs) F(i).addEventListener("input", () => (F(o).textContent = F(i).value));
+  for (const [i, o] of outs) if (F(i) && F(o)) F(i).addEventListener("input", () => (F(o).textContent = F(i).value));
 
   // 擴圖：四邊像素、快捷比例、示意圖；生圖玩法的按鈕（play.js）
   for (const id of OP_SIDES) F(id).addEventListener("input", opPreview);
@@ -245,6 +245,7 @@ export function init() {
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
+  for (const id of ["upModelOn", "upSamOn", "upNvOn"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -1053,7 +1054,14 @@ export function initModeDefaults(mode) {
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
   } else if (mode === "upscale") {
     if (F("count")) F("count").value = "1";
+    if (F("upModelOn")) F("upModelOn").checked = true;
     if (F("upScale")) F("upScale").value = "2";
+    if (F("upSamOn")) F("upSamOn").checked = false;
+    if (F("upSamDenoise")) F("upSamDenoise").value = "0.4";
+    if (F("upSamDenoiseOut")) F("upSamDenoiseOut").textContent = "0.4";
+    if (F("upNvOn")) F("upNvOn").checked = false;
+    if (F("upNvScale")) F("upNvScale").value = "2";
+    if (F("upNvQuality")) F("upNvQuality").value = "ULTRA";
     if (F("upRefine")) F("upRefine").checked = false;
     if (F("upRefineRow")) F("upRefineRow").hidden = true;
   }
@@ -1071,11 +1079,15 @@ export function syncUpscaleUI() {
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
-  // 放大模式只保留純模型放大與 SAM3 自動修臉：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y
+  // 放大模式只保留 3 段流水線（1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大）：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y 與重複的附加修臉
   const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
+  if (F("detailBox")) F("detailBox").hidden = isUp;
+  if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
+  if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;
+  if (F("upNvRow") && F("upNvOn")) F("upNvRow").hidden = !F("upNvOn").checked;
   if (F("initTagger")) F("initTagger").hidden = isUp;
   if (F("upRefineWrap")) F("upRefineWrap").hidden = true;
   if (F("upRefineRow")) F("upRefineRow").hidden = true;
@@ -1682,7 +1694,16 @@ export function collectParams() {
     p.inpaint = { grow: 8, blur: 16 };
   }
   if (S.mode === "upscale") {
-    p.upscale = { upscaler: F("upModel").value, scale: +F("upScale").value, refine: false, denoise: 0 };
+    p.upscale = {
+      model_on: F("upModelOn") ? F("upModelOn").checked : true,
+      upscaler: F("upModel").value,
+      scale: +F("upScale").value,
+      nv_on: F("upNvOn") ? F("upNvOn").checked : false,
+      nv_scale: +(F("upNvScale")?.value || 2),
+      nv_quality: F("upNvQuality")?.value || "ULTRA",
+      refine: false,
+      denoise: 0,
+    };
     p.prompt = "";
     p.negative = "";
   }
@@ -1730,7 +1751,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModel", "upScale", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upRefine", "upDenoise",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
   "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise", "batchLines"];
@@ -2029,6 +2050,42 @@ async function generate() {
   const hasQwenTurbo = Object.keys(app.state?.models?.unet_family || {}).some((k) => k.split(/[\\/]/).pop() === "qwen_image_2.1_turbo_int8_convrot.safetensors");
   if ((S.mode === "strip" || S.mode === "sheet") && !hasQwenTurbo && fam() !== "qwen21")
     return toast(modeName[S.mode] + "要用 Qwen 2.1 官方 Turbo（qwen_image_2.1_turbo_int8_convrot），模型清單裡找不到", "err");
+  if (S.mode === "upscale") {
+    const modelOn = F("upModelOn") ? F("upModelOn").checked : true;
+    const samOn = !!F("upSamOn")?.checked;
+    const nvOn = !!F("upNvOn")?.checked;
+    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修臉」或「N 卡放大」其中一項", "err");
+    const samDenoise = +(F("upSamDenoise")?.value || 0.4);
+    const nvCfg = nvOn ? { nv_scale: +(F("upNvScale")?.value || 2), nv_quality: F("upNvQuality")?.value || "ULTRA" } : null;
+    if (!modelOn && samOn) {
+      await play.detailFromInput(S.init, "face", samDenoise, nvCfg);
+      return;
+    }
+    const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: samOn ? false : nvOn } };
+    const btn = F("genBtn");
+    btn.disabled = true;
+    try {
+      const nodeWrap = F("genNodeWrap");
+      if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
+      const r = await api("/api/generate", { json: { params: q, count: 1 } });
+      for (const j of r.jobs) {
+        S.pending.set(j.job, {
+          seed: j.seed,
+          autoDetail: samOn,
+          detailDenoise: samDenoise,
+          nextNv: samOn ? nvCfg : null,
+          mode: "upscale",
+        });
+      }
+      S.lastSeed = r.jobs[0]?.seed;
+      renderStrip();
+    } catch (e) {
+      toast("無法開始放大：" + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
   const count = S.mode === "upscale" ? 1 : +F("count").value;
   // 批次：每一行各送一次（AI 改寫的紀錄只對整框有意義，拿掉）
   const prefix = F("promptPrefix")?.value?.trim() || "";

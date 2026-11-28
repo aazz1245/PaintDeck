@@ -1678,19 +1678,45 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                 .get("upscale")
                 .filter(|v| truthy(Some(v)))
                 .unwrap_or(&empty);
-            let sc = f(up.get("scale"), 2.0);
+            let model_on = up.get("model_on").map(|v| truthy(Some(v))).unwrap_or(true);
+            let nv_on = truthy(up.get("nv_on"));
+            if !model_on && !nv_on {
+                return err("請至少開啟「模型放大」或「N 卡放大」其中一項");
+            }
             let st = if q { 32 } else { 8 };
-            let (w0, h0) = (snap(ow as f64 * sc, st, 64), snap(oh as f64 * sc, st, 64));
-            let loader = g.add(
-                "UpscaleModelLoader",
-                json!({"model_name": raw(up, "upscaler", json!("4x-AnimeSharp.safetensors"))}),
-            );
-            let li = g.add("LoadImage", json!({"image": init}));
-            let im = g.add(
-                "ImageUpscaleWithModel",
-                json!({"upscale_model": loader, "image": li}),
-            );
-            let mut im = g.scale(&im, w0, h0, "disabled", "lanczos");
+            let (mut im, mut w0, mut h0) = if model_on {
+                let sc = f(up.get("scale"), 2.0);
+                let (tw, th) = (snap(ow as f64 * sc, st, 64), snap(oh as f64 * sc, st, 64));
+                let loader = g.add(
+                    "UpscaleModelLoader",
+                    json!({"model_name": raw(up, "upscaler", json!("4x-AnimeSharp.safetensors"))}),
+                );
+                let li = g.add("LoadImage", json!({"image": init}));
+                let up_im = g.add(
+                    "ImageUpscaleWithModel",
+                    json!({"upscale_model": loader, "image": li}),
+                );
+                let scaled = g.scale(&up_im, tw, th, "disabled", "lanczos");
+                (scaled, tw, th)
+            } else {
+                let li = g.add("LoadImage", json!({"image": init}));
+                (li, ow, oh)
+            };
+            if nv_on {
+                let nv_sc = f(up.get("nv_scale"), 2.0).clamp(1.0, 4.0);
+                let nv_q = raw(up, "nv_quality", json!("ULTRA"));
+                im = g.add(
+                    "RTXVideoSuperResolution",
+                    json!({
+                        "images": im,
+                        "resize_type": "scale by multiplier",
+                        "resize_type.scale": nv_sc,
+                        "quality": nv_q
+                    }),
+                );
+                w0 = snap(w0 as f64 * nv_sc, 8, 64);
+                h0 = snap(h0 as f64 * nv_sc, 8, 64);
+            }
             if truthy(up.get("refine")) {
                 let model = model_chain(&mut g, p, vec![]);
                 let (pos, neg) = if q {
