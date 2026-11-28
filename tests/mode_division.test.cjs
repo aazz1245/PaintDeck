@@ -20,13 +20,15 @@ test("塗鴉畫布只保留在局部重繪（inpaint）模式顯示", () => {
   assert.match(genJs, /if \(F\("ctrlSketch"\)\) F\("ctrlSketch"\)\.hidden = true;/);
 });
 
-test("放大模式隱藏提示詞區、依 AI 精修開關切換模型／LoRA／取樣，並自動帶入原圖提示詞", () => {
+test("放大模式只保留模型放大與 SAM3 自動修臉，隱藏提示詞／模型／LoRA／取樣／AI 精修", () => {
+  assert.match(html, /id="upRefineWrap" hidden/);
   assert.match(genJs, /const hidePrompt = mode === "strip" \|\| mode === "sheet" \|\| isUp;/);
   assert.match(genJs, /setDockVisible\("prompt", !hidePrompt\);/);
-  assert.match(genJs, /const showAiStack = !isUp \|\| upRefining;/);
+  assert.match(genJs, /const showAiStack = !isUp;/);
   assert.match(genJs, /if \(F\("modelBox"\)\) F\("modelBox"\)\.hidden = !showAiStack;/);
   assert.match(genJs, /setDockVisible\("lora", showAiStack\);/);
   assert.match(genJs, /setDockVisible\("sampler", showAiStack\);/);
-  assert.match(genJs, /p\.prompt = \(S\.init\?\.params\?\.prompt_resolved \|\| S\.init\?\.params\?\.prompt \|\| ""\)\.trim\(\);/);
+  assert.match(genJs, /if \(F\("upRefineWrap"\)\) F\("upRefineWrap"\)\.hidden = true;/);
+  assert.match(genJs, /p\.upscale = \{ upscaler: F\("upModel"\)\.value, scale: \+F\("upScale"\)\.value, refine: false, denoise: 0 \};/);
   assert.match(genJs, /S\.mode === "upscale" \|\| batch \|\| await pe\.beforeGenerate\(\)/);
 });

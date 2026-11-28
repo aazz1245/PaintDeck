@@ -1054,10 +1054,8 @@ export function initModeDefaults(mode) {
   } else if (mode === "upscale") {
     if (F("count")) F("count").value = "1";
     if (F("upScale")) F("upScale").value = "2";
-    if (F("upRefine")) F("upRefine").checked = true;
-    if (F("upDenoise")) F("upDenoise").value = "0.3";
-    if (F("upDenoiseOut")) F("upDenoiseOut").textContent = "0.3";
-    if (F("upRefineRow")) F("upRefineRow").hidden = false;
+    if (F("upRefine")) F("upRefine").checked = false;
+    if (F("upRefineRow")) F("upRefineRow").hidden = true;
   }
 }
 
@@ -1070,14 +1068,17 @@ function setDockVisible(id, visible) {
 export function syncUpscaleUI() {
   const mode = S.mode;
   const isUp = mode === "upscale";
-  const upRefining = isUp && !!F("upRefine")?.checked;
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
-  const showAiStack = !isUp || upRefining;
+  // 放大模式只保留純模型放大與 SAM3 自動修臉：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y
+  const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
+  if (F("initTagger")) F("initTagger").hidden = isUp;
+  if (F("upRefineWrap")) F("upRefineWrap").hidden = true;
+  if (F("upRefineRow")) F("upRefineRow").hidden = true;
   if (F("xyOpen")) F("xyOpen").hidden = isUp;
   const isInpaint = mode === "inpaint";
   if (F("sketchOpen")) F("sketchOpen").hidden = !isInpaint;
@@ -1681,10 +1682,9 @@ export function collectParams() {
     p.inpaint = { grow: 8, blur: 16 };
   }
   if (S.mode === "upscale") {
-    p.upscale = { upscaler: F("upModel").value, scale: +F("upScale").value, refine: F("upRefine").checked, denoise: num("upDenoise") };
-    // 放大模式不需要手動填寫提示詞：精修時自動帶入原圖本身的提示詞（無則用空提示詞）
-    p.prompt = (S.init?.params?.prompt_resolved || S.init?.params?.prompt || "").trim();
-    p.negative = (S.init?.params?.negative || F("negative")?.value || "").trim();
+    p.upscale = { upscaler: F("upModel").value, scale: +F("upScale").value, refine: false, denoise: 0 };
+    p.prompt = "";
+    p.negative = "";
   }
   if (S.mode === "strip") p.strip = { target: F("stripTarget").value, keep: F("stripKeep").value, refine: F("stripRefine").checked,
     refine_denoise: num("stripDenoise"), merge: F("stripMerge").checked, extra: F("stripExtra").value.trim(), tags: F("stripTags").value.trim() };
