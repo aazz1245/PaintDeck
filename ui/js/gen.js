@@ -244,7 +244,7 @@ export function init() {
   if (F("refMossMount")) F("refMossMount").onclick = () => mountMossEditLora();
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
-  F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; save(); };
+  F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -986,7 +986,7 @@ function familyUI() {
   F("controlBox").hidden = !mossCtl && (noLllite || !(S.mode === "txt2img" || S.mode === "img2img"));
   for (const id of ["ctrlTypeWrap", "ctrlPreWrap", "ctrlInvertRow"]) F(id).hidden = mossCtl;
   F("ctrlMossRow").hidden = !mossCtl;
-  F("hiresBox").hidden = fam() === "custom" || !(S.mode === "txt2img" || S.mode === "img2img");
+  F("hiresBox").hidden = true;
   F("ipMethodRow").hidden = noLllite;
   const canRef = q || fam() === "moss" || fam() === "krea2";
   F("refFamilyWarn").hidden = canRef || fam() === "custom" || S.mode !== "multiref";
@@ -1061,6 +1061,31 @@ export function initModeDefaults(mode) {
   }
 }
 
+function setDockVisible(id, visible) {
+  const node = $(`[data-dock="${id}"]`);
+  const host = node?.closest?.(".dock-panel") || node;
+  if (host) host.hidden = !visible;
+}
+
+export function syncUpscaleUI() {
+  const mode = S.mode;
+  const isUp = mode === "upscale";
+  const upRefining = isUp && !!F("upRefine")?.checked;
+  const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
+  if (F("promptBox")) F("promptBox").hidden = hidePrompt;
+  setDockVisible("prompt", !hidePrompt);
+  const showAiStack = !isUp || upRefining;
+  if (F("modelBox")) F("modelBox").hidden = !showAiStack;
+  setDockVisible("lora", showAiStack);
+  setDockVisible("sampler", showAiStack);
+  if (F("xyOpen")) F("xyOpen").hidden = isUp;
+  const isInpaint = mode === "inpaint";
+  if (F("sketchOpen")) F("sketchOpen").hidden = !isInpaint;
+  if (F("initSketch")) F("initSketch").hidden = !isInpaint;
+  if (F("ctrlSketch")) F("ctrlSketch").hidden = true;
+  if (F("hiresBox")) F("hiresBox").hidden = true;
+}
+
 export function setMode(mode) {
   const prevMode = S.mode;
   if (prevMode && prevMode !== mode) {
@@ -1088,8 +1113,6 @@ export function setMode(mode) {
   if (bp) bp.hidden = !isBooru;
   if (bs) bs.hidden = !isBooru;
   if (isBooru) booru.onModeActive?.();
-  F("promptBox").hidden = mode === "strip" || mode === "sheet";  // 一鍵脫衣、四視圖不用提示詞框（指令寫在各自的區塊）
-  F("hiresBox").hidden = !(mode === "txt2img" || mode === "img2img");  // 多圖參考先不開高解析修復：參考圖已經很吃顯存
   F("controlBox").hidden = !(mode === "txt2img" || mode === "img2img");
   if (false && mode === "img2img" && app.state) {
     if (fam() === "qwen21") F("denoise").value = 1;
@@ -1098,6 +1121,7 @@ export function setMode(mode) {
   // 模式專屬重繪幅度已由 loadModeForm 或 initModeDefaults 設定
   F("denoiseOut").textContent = F("denoise").value;
   familyUI();
+  syncUpscaleUI();
   syncSize();
   showInit();
   opPreview();
@@ -1656,12 +1680,17 @@ export function collectParams() {
     p.outpaint = { top: v.opTop, bottom: v.opBottom, left: v.opLeft, right: v.opRight, feather: num("opFeather") };
     p.inpaint = { grow: 8, blur: 16 };
   }
-  if (S.mode === "upscale") p.upscale = { upscaler: F("upModel").value, scale: +F("upScale").value, refine: F("upRefine").checked, denoise: num("upDenoise") };
+  if (S.mode === "upscale") {
+    p.upscale = { upscaler: F("upModel").value, scale: +F("upScale").value, refine: F("upRefine").checked, denoise: num("upDenoise") };
+    // 放大模式不需要手動填寫提示詞：精修時自動帶入原圖本身的提示詞（無則用空提示詞）
+    p.prompt = (S.init?.params?.prompt_resolved || S.init?.params?.prompt || "").trim();
+    p.negative = (S.init?.params?.negative || F("negative")?.value || "").trim();
+  }
   if (S.mode === "strip") p.strip = { target: F("stripTarget").value, keep: F("stripKeep").value, refine: F("stripRefine").checked,
     refine_denoise: num("stripDenoise"), merge: F("stripMerge").checked, extra: F("stripExtra").value.trim(), tags: F("stripTags").value.trim() };
   if (S.mode === "sheet") p.sheet = { req: F("sheetReq").value.trim(), ref: S.sheetRef?.name || null };
   if (S.mode === "txt2img" || S.mode === "img2img") {
-    p.hires = { enabled: F("hiresOn").checked, scale: num("hiresScale"), denoise: num("hiresDenoise"), upscaler: F("hiresUpscaler").value };
+    p.hires = { enabled: false, scale: num("hiresScale"), denoise: num("hiresDenoise"), upscaler: F("hiresUpscaler").value };
     p.control = { enabled: F("ctrlOn").checked, type: F("ctrlType").value, preprocess: F("ctrlPre").value, invert: F("ctrlInvert").checked,
       strength: num("ctrlStr"), start: 0, end: num("ctrlEnd"), image: S.ctrl?.name || (S.mode === "img2img" ? S.init?.name : null) };
     if (fam() === "moss") {
@@ -1742,9 +1771,10 @@ export function applyModeForm(f) {
   if (F("ipPadRow") && F("ipArea")) F("ipPadRow").hidden = F("ipArea").value !== "masked";
   if (app.state) S.family = fam();
   renderLoras(); showCtrl(); modelHint();
-  if (F("hiresBox") && f.hiresOn !== undefined) F("hiresBox").open = !!f.hiresOn;
+  if (F("hiresBox")) F("hiresBox").hidden = true;
   if (F("controlBox") && f.ctrlOn !== undefined) F("controlBox").open = !!f.ctrlOn;
   if (F("detailBox") && f.autoDetail !== undefined) F("detailBox").open = !!f.autoDetail;
+  syncUpscaleUI();
 }
 
 function applyForm(f) {
@@ -1938,10 +1968,10 @@ async function generate() {
   const batch = F("batchLines").checked && !F("promptBox").hidden;
   try {
     // 隨機頁的隨機產生器勾了「每次生成前重抽」：先抽一組套進提示詞，再照常跑 AI 改寫（只在隨機頁按生成時）
-    if (app.page === "taglib" && S.mode !== "strip" && S.mode !== "sheet" && !batch) {
+    if (app.page === "taglib" && S.mode !== "strip" && S.mode !== "sheet" && S.mode !== "upscale" && !batch) {
       await taglibPage.beforeGenerate();
     }
-    ok = S.mode === "strip" || S.mode === "sheet" || batch || await pe.beforeGenerate();
+    ok = S.mode === "strip" || S.mode === "sheet" || S.mode === "upscale" || batch || await pe.beforeGenerate();
   } finally { F("genBtn").disabled = false; }
   if (!ok) return;
   const p = collectParams();

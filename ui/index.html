@@ -372,7 +372,10 @@
         <div><span class="sub">倍率</span><select id="upScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
       </div>
       <label class="check"><input type="checkbox" id="upRefine"> 放大後用 AI 精修細節（較慢，倍率 2 以下建議）</label>
-      <div id="upRefineRow" hidden><span class="fader-row"><span class="name">精修幅度</span><output id="upDenoiseOut" class="vfd"></output></span><input type="range" id="upDenoise" min="0.1" max="0.6" step="0.05" aria-label="精修幅度"></div>
+      <div id="upRefineRow" hidden>
+        <div><span class="fader-row"><span class="name">精修幅度</span><output id="upDenoiseOut" class="vfd"></output></span><input type="range" id="upDenoise" min="0.1" max="0.6" step="0.05" aria-label="精修幅度"></div>
+        <div class="muted sm">精修時自動帶入原圖本身的提示詞（若無則用空提示詞），無需手動填寫提示詞。</div>
+      </div>
     </section>
 
     <!-- 「一鍵脫衣」的文案由外部內容補丁（feature_strip）在執行期填入，公開版原始碼不含這些文字 -->
@@ -414,7 +417,7 @@
   <div class="dock-grp" data-dock="extra">
     <section class="group" id="addons">
       <span class="lbl" data-silk="EXTRA">附加</span>
-      <details class="fold sw" id="hiresBox">
+      <details class="fold sw" id="hiresBox" hidden>
         <summary><label class="check inline toggle"><input type="checkbox" id="hiresOn"><span>高解析修復<small>放大後再畫一次細節</small></span></label></summary>
         <div class="grid2">
           <div><span class="fader-row"><span class="name">放大倍率</span><output id="hiresScaleOut" class="vfd"></output></span><input type="range" id="hiresScale" min="1.25" max="2" step="0.05" aria-label="放大倍率"></div>
@@ -438,7 +441,7 @@
         <div id="ctrlMossRow" hidden><label class="check inline"><input type="checkbox" id="ctrlMossDepth" checked> 照深度（姿勢、前後位置）</label>
           <label class="check inline"><input type="checkbox" id="ctrlMossColor" checked> 照色塊（每個東西放哪裡）</label>
           <div class="muted sm">MOSS 照參考圖的姿勢和構圖從頭畫，內容照提示詞。照片類參考圖結束點用 1；3D 人偶這種合成圖用 0.5 比較不會畫成人偶</div></div>
-        <div class="drop small" id="ctrlDrop"><img id="ctrlImg" alt=""><div class="drop-hint">控制圖：拖曳或<button class="link" id="ctrlPick" type="button">選擇檔案</button>、<button class="link" id="ctrlSketch" type="button">自己畫草圖</button>（留空＝用輸入圖）</div></div>
+        <div class="drop small" id="ctrlDrop"><img id="ctrlImg" alt=""><div class="drop-hint">控制圖：拖曳或<button class="link" id="ctrlPick" type="button">選擇檔案</button><button class="link" id="ctrlSketch" type="button" hidden>自己畫草圖</button>（留空＝用輸入圖）</div></div>
       </details>
       <details class="fold sw" id="detailBox">
         <summary><label class="check inline toggle"><input type="checkbox" id="autoDetail"><span>生成後自動修臉<small>找出每張臉放大重畫（SAM3）</small></span></label></summary>
@@ -447,7 +450,7 @@
       </details>
       <div class="row gap wrap play-tools">
         <button class="akey sm" id="xyOpen" data-ic="cmp" type="button" title="一次比較兩種設定：種子、步數、CFG、取樣器、LoRA 強度、提示詞替換…，畫完拼成一張表">X/Y 對照表</button>
-        <button class="akey sm" id="sketchOpen" data-ic="inpaint" type="button" title="自己畫草圖：Anima 當構圖控制，其他模型當圖生圖底圖">塗鴉畫布</button>
+        <button class="akey sm" id="sketchOpen" data-ic="inpaint" type="button" title="自己畫一張草圖用於局部重繪" hidden>塗鴉畫布</button>
       </div>
     </section>
   </div>
