@@ -1070,7 +1070,10 @@ export function initModeDefaults(mode) {
 function setDockVisible(id, visible) {
   const node = $(`[data-dock="${id}"]`);
   const host = node?.closest?.(".dock-panel") || node;
-  if (host) host.hidden = !visible;
+  if (host) {
+    host.classList.toggle("mode-hidden", !visible);
+    if (!host.classList.contains("dock-panel")) host.hidden = !visible;
+  }
 }
 
 export function syncUpscaleUI() {
