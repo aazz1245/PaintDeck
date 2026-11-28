@@ -453,7 +453,7 @@
           <div class="muted sm">MOSS 照參考圖的姿勢和構圖從頭畫，內容照提示詞。照片類參考圖結束點用 1；3D 人偶這種合成圖用 0.5 比較不會畫成人偶</div></div>
         <div class="drop small" id="ctrlDrop"><img id="ctrlImg" alt=""><div class="drop-hint">控制圖：拖曳或<button class="link" id="ctrlPick" type="button">選擇檔案</button><button class="link" id="ctrlSketch" type="button" hidden>自己畫草圖</button>（留空＝用輸入圖）</div></div>
       </details>
-      <details class="fold sw" id="detailBox">
+      <details class="fold sw" id="detailBox" hidden>
         <summary><label class="check inline toggle"><input type="checkbox" id="autoDetail"><span>生成後自動修臉<small>找出每張臉放大重畫（SAM3）</small></span></label></summary>
         <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="detailDenoiseOut" class="vfd"></output></span><input type="range" id="detailDenoise" min="0.2" max="0.7" step="0.05" aria-label="修臉重繪幅度"></div>
         <div class="muted sm">每張圖畫完會再排一張「修細節」：臉的部分裁下來放大到約 100 萬像素重畫、再貼回去，原圖也會留著。第一次要載入偵測模型（SAM3.1，1.7GB），多等十幾秒。只想修某一張：大圖下面「玩法… → 修臉／修手」。</div>

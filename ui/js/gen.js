@@ -1088,7 +1088,7 @@ export function syncUpscaleUI() {
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
   setDockVisible("extra", showAiStack);
-  if (F("detailBox")) F("detailBox").hidden = isUp;
+  if (F("detailBox")) F("detailBox").hidden = true;
   if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
   if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;
   if (F("upNvRow") && F("upNvOn")) F("upNvRow").hidden = !F("upNvOn").checked;
@@ -1362,7 +1362,7 @@ async function sweep(l) {
   try {
     for (const v of vals) {
       const r = await api("/api/generate", { json: { params: { ...p, prompt: fullPrompt(p.prompt), loras: v ? [...others, { name: l.name, strength: v }] : others }, count: 1 } });
-      for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: F("autoDetail")?.checked, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
+      for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
     }
     S.lastSeed = p.seed;
     renderStrip();
@@ -1798,7 +1798,7 @@ export function applyModeForm(f) {
   renderLoras(); showCtrl(); modelHint();
   if (F("hiresBox")) F("hiresBox").hidden = true;
   if (F("controlBox") && f.ctrlOn !== undefined) F("controlBox").open = !!f.ctrlOn;
-  if (F("detailBox") && f.autoDetail !== undefined) F("detailBox").open = !!f.autoDetail;
+  if (F("detailBox")) F("detailBox").hidden = true;
   syncUpscaleUI();
 }
 
@@ -2110,7 +2110,7 @@ async function generate() {
       const nodeWrap = F("genNodeWrap");
       if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
       const r = await api("/api/generate", { json: { params: q, count } });
-      for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: F("autoDetail")?.checked, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
+      for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
       S.lastSeed = r.jobs[0]?.seed;
       sent++;
       renderStrip();

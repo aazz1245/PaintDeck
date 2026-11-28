@@ -36,6 +36,8 @@ test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（
   assert.match(genJs, /if \(!modelOn && !samOn && !nvOn\) return toast/);
   assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise, nvCfg\)/);
   assert.match(genJs, /nextNv: samOn \? nvCfg : null/);
+  assert.match(html, /<details class="fold sw" id="detailBox" hidden>/);
+  assert.match(genJs, /if \(F\("detailBox"\)\) F\("detailBox"\)\.hidden = true;/);
   const playJs = fs.readFileSync(path.join(root, "ui", "js", "play.js"), "utf8");
   assert.match(playJs, /else if \(pInfo\?\.nextNv && rec\?\.mode === "detail"\)/);
   const graphsRs = fs.readFileSync(path.join(root, "src-tauri", "src", "graphs.rs"), "utf8");
