@@ -1084,6 +1084,7 @@ export function syncUpscaleUI() {
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
+  setDockVisible("extra", showAiStack);
   if (F("detailBox")) F("detailBox").hidden = isUp;
   if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
   if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;

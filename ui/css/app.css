@@ -1771,6 +1771,7 @@ img.hc-last { width: 96px; aspect-ratio: 1; object-fit: contain; background: var
 .dock-zone:is([data-zone=top], [data-zone=bottom]) .dock-panel > .dock-body { overflow-y: auto; }
 
 .dock-panel { position: relative; display: flex; flex-direction: column; flex: none; min-height: 0; min-width: 0; }
+.dock-panel[hidden] { display: none !important; }
 .dock-panel.solo { flex: 1 1 auto; }
 .dock-panel.solo > .dock-body { flex: 1; overflow-y: auto; }
 .dock-body { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
