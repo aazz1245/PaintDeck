@@ -43,4 +43,6 @@ test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（
   const graphsRs = fs.readFileSync(path.join(root, "src-tauri", "src", "graphs.rs"), "utf8");
   assert.match(graphsRs, /"RTXVideoSuperResolution"/);
   assert.match(graphsRs, /"resize_type\.scale": nv_sc/);
+  assert.match(graphsRs, /"DLSS5NeuralRender"/);
+  assert.match(html, /id="upNvStyle"/);
 });

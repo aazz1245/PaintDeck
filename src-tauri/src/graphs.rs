@@ -1714,6 +1714,22 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                         "quality": nv_q
                     }),
                 );
+                let nv_style = s(up.get("nv_style"), "");
+                if !nv_style.is_empty() && nv_style != "none" {
+                    im = g.add(
+                        "DLSS5NeuralRender",
+                        json!({
+                            "images": im,
+                            "style": nv_style,
+                            "intensity": f(up.get("nv_intensity"), 1.0).clamp(0.0, 1.0),
+                            "local_tone": f(up.get("nv_local_tone"), 1.0).clamp(0.0, 1.0),
+                            "local_struct": f(up.get("nv_local_struct"), 1.0).clamp(0.0, 1.0),
+                            "output_view": "处理",
+                            "output_mix": f(up.get("nv_output_mix"), 1.0).clamp(0.0, 1.0),
+                            "gpu_gen": "Auto"
+                        }),
+                    );
+                }
                 w0 = snap(w0 as f64 * nv_sc, 8, 64);
                 h0 = snap(h0 as f64 * nv_sc, 8, 64);
             }

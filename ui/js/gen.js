@@ -210,7 +210,8 @@ export function init() {
 
   // 滑桿數值顯示
   const outs = [["denoise", "denoiseOut"], ["ipGrow", "ipGrowOut"], ["ipBlur", "ipBlurOut"], ["ipPad", "ipPadOut"], ["upDenoise", "upDenoiseOut"],
-    ["upSamDenoise", "upSamDenoiseOut"], ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
+    ["upSamDenoise", "upSamDenoiseOut"], ["upNvIntensity", "upNvIntensityOut"], ["upNvOutputMix", "upNvOutputMixOut"], ["upNvLocalTone", "upNvLocalToneOut"], ["upNvLocalStruct", "upNvLocalStructOut"],
+    ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
     ["opFeather", "opFeatherOut"], ["detailDenoise", "detailDenoiseOut"]];
   for (const [i, o] of outs) if (F(i) && F(o)) F(i).addEventListener("input", () => (F(o).textContent = F(i).value));
 
@@ -245,7 +246,7 @@ export function init() {
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
-  for (const id of ["upModelOn", "upSamOn", "upNvOn"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
+  for (const id of ["upModelOn", "upSamOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -1062,6 +1063,11 @@ export function initModeDefaults(mode) {
     if (F("upNvOn")) F("upNvOn").checked = false;
     if (F("upNvScale")) F("upNvScale").value = "2";
     if (F("upNvQuality")) F("upNvQuality").value = "ULTRA";
+    if (F("upNvStyle")) F("upNvStyle").value = "默认";
+    for (const [i, o] of [["upNvIntensity", "upNvIntensityOut"], ["upNvOutputMix", "upNvOutputMixOut"], ["upNvLocalTone", "upNvLocalToneOut"], ["upNvLocalStruct", "upNvLocalStructOut"]]) {
+      if (F(i)) F(i).value = "1";
+      if (F(o)) F(o).textContent = "1";
+    }
     if (F("upRefine")) F("upRefine").checked = false;
     if (F("upRefineRow")) F("upRefineRow").hidden = true;
   }
@@ -1092,6 +1098,7 @@ export function syncUpscaleUI() {
   if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
   if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;
   if (F("upNvRow") && F("upNvOn")) F("upNvRow").hidden = !F("upNvOn").checked;
+  if (F("upNvStyleParams") && F("upNvStyle")) F("upNvStyleParams").hidden = F("upNvStyle").value === "none";
   if (F("initTagger")) F("initTagger").hidden = isUp;
   if (F("upRefineWrap")) F("upRefineWrap").hidden = true;
   if (F("upRefineRow")) F("upRefineRow").hidden = true;
@@ -1705,6 +1712,11 @@ export function collectParams() {
       nv_on: F("upNvOn") ? F("upNvOn").checked : false,
       nv_scale: +(F("upNvScale")?.value || 2),
       nv_quality: F("upNvQuality")?.value || "ULTRA",
+      nv_style: F("upNvStyle")?.value || "none",
+      nv_intensity: +(F("upNvIntensity")?.value ?? 1),
+      nv_local_tone: +(F("upNvLocalTone")?.value ?? 1),
+      nv_local_struct: +(F("upNvLocalStruct")?.value ?? 1),
+      nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
       refine: false,
       denoise: 0,
     };
@@ -1755,7 +1767,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
   "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise", "batchLines"];
@@ -2060,7 +2072,15 @@ async function generate() {
     const nvOn = !!F("upNvOn")?.checked;
     if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修臉」或「N 卡放大」其中一項", "err");
     const samDenoise = +(F("upSamDenoise")?.value || 0.4);
-    const nvCfg = nvOn ? { nv_scale: +(F("upNvScale")?.value || 2), nv_quality: F("upNvQuality")?.value || "ULTRA" } : null;
+    const nvCfg = nvOn ? {
+      nv_scale: +(F("upNvScale")?.value || 2),
+      nv_quality: F("upNvQuality")?.value || "ULTRA",
+      nv_style: F("upNvStyle")?.value || "none",
+      nv_intensity: +(F("upNvIntensity")?.value ?? 1),
+      nv_local_tone: +(F("upNvLocalTone")?.value ?? 1),
+      nv_local_struct: +(F("upNvLocalStruct")?.value ?? 1),
+      nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
+    } : null;
     if (!modelOn && samOn) {
       await play.detailFromInput(S.init, "face", samDenoise, nvCfg);
       return;
