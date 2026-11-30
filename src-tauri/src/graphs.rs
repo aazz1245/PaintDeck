@@ -24,6 +24,10 @@ pub const QWEN21_TE: &str = "qwen3vl_8b_w4a8.safetensors";
 pub const QWEN21_VAE: &str = "qwen_image_2.1_vae_bf16.safetensors";
 pub const QWEN21_PIXELS: f64 = 1024.0 * 1024.0;
 pub const DEPTH_MODEL: &str = "depth_anything_3_mono_large.safetensors";
+/// 2.9B Auto Remap 預設深度前處理器（comfyui_controlnet_aux DepthAnythingPreprocessor）
+pub const DEPTH_ANYTHING_MODEL: &str = "depth_anything_vitl14.pth";
+/// ComfyUI-Anima-Remap 自動層映射預設值（anima_common.AUTO_MANIFEST_LABEL）
+const REMAP_AUTO_MANIFEST: &str = "Auto (Recommended)";
 /// 抽骨架（OpenPose／DWPose 格式，ComfyUI 原生 SDPose；Comfy-Org/SDPose，放 models\checkpoints）
 pub const SDPOSE_CKPT: &str = "sdpose_wholebody_fp16.safetensors";
 /// MOSS-Image（Comfy-Org/MOSS-Image 的 ComfyUI 版檔案）：Qwen3.5-9B 文字編碼器（w4a8）＋FLUX.2 VAE。
@@ -103,7 +107,7 @@ fn lllite(kind: &str) -> &'static str {
     match kind {
         "lineart" => "anima-lllite-lineart-1.safetensors",
         "scribble" => "anima-lllite-scribble-1.safetensors",
-        "depth" => "anima-lllite-depth-1.safetensors",
+        "depth" | "depth_remap" => "anima-lllite-depth-1.safetensors",
         "pose" => "anima-lllite-pose-1.safetensors",
         "inpaint" => "anima-lllite-inpainting-v2.safetensors",
         _ => "anima-lllite-any-test-like-v2.safetensors",
@@ -518,8 +522,16 @@ impl Graph {
     }
 }
 
-/// LLLite：(patch 檔名, 控制圖, 遮罩, 強度, 開始, 結束)
-type Lllite = (&'static str, Ref, Option<Ref>, f64, f64, f64);
+/// LLLite 掛載項目（一般 ModelPatchLoader + AnimaLLLiteApply，或 2.9B Auto Remap 節點 AnimaLLLiteRemapApply）
+struct Lllite {
+    patch: String,
+    img: Ref,
+    mask: Option<Ref>,
+    strength: f64,
+    start: f64,
+    end: f64,
+    remap: bool,
+}
 
 fn model_chain(g: &mut Graph, p: &Value, lll: Vec<Lllite>) -> Ref {
     let model_name = s(p.get("model"), "");
@@ -530,13 +542,33 @@ fn model_chain(g: &mut Graph, p: &Value, lll: Vec<Lllite>) -> Ref {
         "UNETLoader",
         json!({"unet_name": p.get("model"), "weight_dtype": "default"}),
     );
-    for (patch, img, mask, st, a, b) in lll {
-        let pl = g.add("ModelPatchLoader", json!({"name": patch}));
-        let mut kw = json!({"model": m, "model_patch": pl, "image": img, "strength": st, "start_percent": a, "end_percent": b});
-        if let Some(mk) = mask {
-            kw["mask"] = mk;
+    for l in lll {
+        if l.remap {
+            let mut kw = json!({
+                "model": m,
+                "lllite_name": l.patch,
+                "image": l.img,
+                "strength": l.strength,
+                "start_percent": l.start,
+                "end_percent": l.end,
+                "auto_remap": true,
+                "manifest": REMAP_AUTO_MANIFEST,
+                "extend_to_new_layers": false,
+                "extend_strength": 0.5,
+                "preserve_wrapper": true,
+            });
+            if let Some(mk) = l.mask {
+                kw["mask"] = mk;
+            }
+            m = g.add("AnimaLLLiteRemapApply", kw);
+        } else {
+            let pl = g.add("ModelPatchLoader", json!({"name": l.patch}));
+            let mut kw = json!({"model": m, "model_patch": pl, "image": l.img, "strength": l.strength, "start_percent": l.start, "end_percent": l.end});
+            if let Some(mk) = l.mask {
+                kw["mask"] = mk;
+            }
+            m = g.add("AnimaLLLiteApply", kw);
         }
-        m = g.add("AnimaLLLiteApply", kw);
     }
     let tl = p.get("turbo_lora");
     if truthy(tl) && !model_name.to_lowercase().contains("turbo") && g.family == "anima" {
@@ -822,6 +854,11 @@ fn sample(
 
 fn control_image(g: &mut Graph, c: &Value, w: i64, h: i64) -> Ref {
     let mut img = g.add("LoadImage", json!({"image": c.get("image")}));
+    let pre_model = c
+        .get("preprocess_model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|x| !x.is_empty());
     match s(c.get("preprocess"), "none") {
         "canny" => {
             img = g.add("Canny", json!({"image": img, "low_threshold": f(c.get("low"), 0.17), "high_threshold": f(c.get("high"), 0.45)}));
@@ -829,10 +866,16 @@ fn control_image(g: &mut Graph, c: &Value, w: i64, h: i64) -> Ref {
         "depth" => {
             let dm = g.add(
                 "LoadDA3Model",
-                json!({"model_name": DEPTH_MODEL, "weight_dtype": "default"}),
+                json!({"model_name": pre_model.unwrap_or(DEPTH_MODEL), "weight_dtype": "default"}),
             );
             let geo = g.add("DA3Inference", json!({"da3_model": dm, "image": img, "resolution": 504, "resize_method": "upper_bound_resize", "mode": "mono"}));
             img = g.add("DA3Render", json!({"da3_geometry": geo, "output": "depth", "output.normalization": "v2_style", "output.apply_sky_clip": false}));
+        }
+        "depth_anything" => {
+            img = g.add(
+                "DepthAnythingPreprocessor",
+                json!({"image": img, "ckpt_name": pre_model.unwrap_or(DEPTH_ANYTHING_MODEL), "resolution": 512}),
+            );
         }
         "pose" => {
             // 照 ComfyUI 官方藍圖「Image to Pose Map (SDPose Multi-Person)」：先框人、每個框各抽一次骨架，再畫成 DWPose 那種彩色骨架圖。
@@ -841,7 +884,7 @@ fn control_image(g: &mut Graph, c: &Value, w: i64, h: i64) -> Ref {
             let sam = g.add("CheckpointLoaderSimple", json!({"ckpt_name": SAM3_CKPT}));
             let who = g.add("CLIPTextEncode", json!({"text": "person", "clip": Graph::slot(&sam, 1)}));
             let det = g.add("SAM3_Detect", json!({"model": sam, "image": img, "conditioning": who, "threshold": 0.4, "refine_iterations": 0, "individual_masks": true}));
-            let sp = g.add("CheckpointLoaderSimple", json!({"ckpt_name": SDPOSE_CKPT}));
+            let sp = g.add("CheckpointLoaderSimple", json!({"ckpt_name": pre_model.unwrap_or(SDPOSE_CKPT)}));
             let kp = g.add("SDPoseKeypointExtractor", json!({"model": sp, "vae": Graph::slot(&sp, 2), "image": img, "batch_size": 1, "bboxes": Graph::slot(&det, 1)}));
             img = g.add("SDPoseDrawKeypoints", json!({"keypoints": kp, "draw_body": true, "draw_hands": true, "draw_face": true, "draw_feet": false,
                                                        "stick_width": 4, "face_point_size": 2, "score_threshold": 0.5, "draw_head": true}));
@@ -867,14 +910,23 @@ fn control_list(g: &mut Graph, p: &Value, w: i64, h: i64) -> Vec<Lllite> {
     let mut out = vec![];
     for c in items.iter().filter(|c| truthy(Some(c)) && truthy(c.get("enabled")) && truthy(c.get("image"))) {
         let img = control_image(g, c, w, h);
-        out.push((
-            lllite(s(c.get("type"), "any")),
+        let kind = s(c.get("type"), "any");
+        let patch = c
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .unwrap_or_else(|| lllite(kind))
+            .to_string();
+        out.push(Lllite {
+            patch,
             img,
-            None,
-            f(c.get("strength"), 1.0),
-            f(c.get("start"), 0.0),
-            f(c.get("end"), 1.0),
-        ));
+            mask: None,
+            strength: f(c.get("strength"), 1.0),
+            start: f(c.get("start"), 0.0),
+            end: f(c.get("end"), 1.0),
+            remap: kind == "depth_remap",
+        });
     }
     // 體位庫的姿勢參考圖（3D 人偶的深度圖＋骨架）：深度 LLLite 鎖住兩個人的輪廓和前後，姿勢 LLLite 分出哪隻是左手右腳。
     // 2026-10-28 實測：只掛骨架太弱（作者也說 pose 那顆比較弱），深度圖才拉得動雙人體位；Anima 熟的體位（背後式）不掛反而最好
@@ -886,7 +938,15 @@ fn control_list(g: &mut Graph, p: &Value, w: i64, h: i64) -> Vec<Lllite> {
             };
             let li = g.add("LoadImage", json!({"image": format!("{POSE_INPUT}/{file}")}));
             let img = g.scale(&li, w, h, "center", "lanczos");
-            out.push((lllite(k), img, None, st, 0.0, end));
+            out.push(Lllite {
+                patch: lllite(k).to_string(),
+                img,
+                mask: None,
+                strength: st,
+                start: 0.0,
+                end,
+                remap: false,
+            });
         }
     }
     out
@@ -1196,14 +1256,15 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             }
             let mut lll = vec![];
             if s(ip.get("method"), "lllite") == "lllite" && g.family == "anima" {
-                lll.push((
-                    lllite("inpaint"),
-                    work.clone(),
-                    Some(wmask.clone()),
-                    f(ip.get("strength"), 1.0),
-                    0.0,
-                    1.0,
-                ));
+                lll.push(Lllite {
+                    patch: lllite("inpaint").to_string(),
+                    img: work.clone(),
+                    mask: Some(wmask.clone()),
+                    strength: f(ip.get("strength"), 1.0),
+                    start: 0.0,
+                    end: 1.0,
+                    remap: false,
+                });
             }
             let model = model_chain(&mut g, p, lll);
             // Qwen 2.1：整塊區域當參考圖，重繪處才接得上周圍（擴圖時它會照參考圖把灰邊畫出來：補一句叫它延伸場景）
@@ -2509,5 +2570,44 @@ mod tests {
         m.put_pixel(20, 30, image::Luma([200]));
         assert_eq!(bbox_of(&m), Some((10, 5, 21, 31)));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn depth_remap_and_custom_control_models() {
+        let (g, _) = build(
+            &json!({
+                "mode": "txt2img",
+                "model": "janima29b.safetensors",
+                "prompt": "1girl",
+                "width": 1024,
+                "height": 1536,
+                "control": {
+                    "enabled": true,
+                    "type": "depth_remap",
+                    "preprocess": "depth_anything",
+                    "model": "Anima-LLLite\\depth-v2.safetensors",
+                    "preprocess_model": "depth_anything_vitb14.pth",
+                    "strength": 0.9,
+                    "start": 0.0,
+                    "end": 1.0,
+                    "image": "ref.png"
+                }
+            }),
+            Path::new("."),
+            0,
+        )
+        .unwrap();
+        let remap: Vec<_> = g.values().filter(|v| v["class_type"] == "AnimaLLLiteRemapApply").collect();
+        assert_eq!(remap.len(), 1);
+        assert_eq!(remap[0]["inputs"]["lllite_name"], "Anima-LLLite\\depth-v2.safetensors");
+        assert_eq!(remap[0]["inputs"]["auto_remap"], true);
+        assert_eq!(remap[0]["inputs"]["manifest"], REMAP_AUTO_MANIFEST);
+        assert_eq!(remap[0]["inputs"]["strength"], 0.9);
+        assert_eq!(remap[0]["inputs"]["end_percent"], 1.0);
+        assert!(g.values().all(|v| v["class_type"] != "AnimaLLLiteApply"));
+        let da: Vec<_> = g.values().filter(|v| v["class_type"] == "DepthAnythingPreprocessor").collect();
+        assert_eq!(da.len(), 1);
+        assert_eq!(da[0]["inputs"]["ckpt_name"], "depth_anything_vitb14.pth");
+        assert_eq!(da[0]["inputs"]["resolution"], 512);
     }
 }

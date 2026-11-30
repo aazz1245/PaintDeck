@@ -449,12 +449,15 @@
         <div class="grid2">
           <div id="ctrlTypeWrap"><span class="sub">控制類型</span><select id="ctrlType">
             <option value="any">邊緣／線條（通用）</option><option value="lineart">線稿</option>
-            <option value="scribble">塗鴉草圖</option><option value="depth">深度（立體構圖）</option><option value="pose">姿勢骨架（OpenPose）</option></select></div>
+            <option value="scribble">塗鴉草圖</option><option value="depth">深度（立體構圖）</option><option value="depth_remap">2.9B 深度（Auto Remap）</option><option value="pose">姿勢骨架（OpenPose）</option></select></div>
           <div id="ctrlPreWrap"><span class="sub">前處理</span><select id="ctrlPre">
-            <option value="canny">自動抽邊緣</option><option value="depth">自動算深度</option><option value="pose">自動抽骨架</option><option value="none">直接使用這張圖</option></select></div>
+            <option value="canny">自動抽邊緣</option><option value="depth">自動算深度（DA3）</option><option value="depth_anything">Depth Anything（深度）</option><option value="pose">自動抽骨架</option><option value="none">直接使用這張圖</option></select></div>
+          <div id="ctrlModelRow"><span class="sub">控制模型</span><select id="ctrlModel"></select></div>
+          <div id="ctrlPreModelRow"><span class="sub">前處理模型</span><select id="ctrlPreModel"></select></div>
           <div><span class="fader-row"><span class="name">強度</span><output id="ctrlStrOut" class="vfd"></output></span><input type="range" id="ctrlStr" min="0.2" max="1.5" step="0.05" aria-label="強度"></div>
           <div><span class="fader-row"><span class="name">結束點</span><output id="ctrlEndOut" class="vfd"></output></span><input type="range" id="ctrlEnd" min="0.2" max="1" step="0.05" aria-label="結束點"></div>
         </div>
+        <div class="muted sm" id="ctrlSizeHint" hidden>2.9B 深度 Auto Remap：自動映射 LLLite 層數以相容 Anima 2.9B，建議結束點設為 1.0。</div>
         <label class="check" id="ctrlInvertRow"><input type="checkbox" id="ctrlInvert"> 反轉黑白（自動抽邊緣時建議開）</label>
         <!-- MOSS（2026-10-31）：ComfyUI 0.43 內建的色彩／深度控制，同一張參考圖自動算深度圖、轉成色塊圖（gen.js collectParams → moss_control） -->
         <div id="ctrlMossRow" hidden><label class="check inline"><input type="checkbox" id="ctrlMossDepth" checked> 照深度（姿勢、前後位置）</label>

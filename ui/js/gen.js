@@ -81,7 +81,77 @@ export const S = {
   mode: "txt2img", init: null, mask: null, ctrl: null,
   loras: [], openNotes: new Set(), results: [], current: null, lastSeed: null, pending: new Map(), running: null, previewUrl: null,
   locked: [],  // 鎖定角色標籤（lockedchips.js）：送出時接在提示詞最前面
+  controlModels: {}, controlPreModels: {},
 };
+
+const CTRL_MODEL_DEF = {
+  any: "anima-lllite-any-test-like-v2.safetensors",
+  lineart: "anima-lllite-lineart-1.safetensors",
+  scribble: "anima-lllite-scribble-1.safetensors",
+  depth: "anima-lllite-depth-1.safetensors",
+  depth_remap: "anima-lllite-depth-1.safetensors",
+  pose: "anima-lllite-pose-1.safetensors",
+};
+const CTRL_PRE_MODEL = {
+  depth: { key: "control_depth", def: "depth_anything_3_mono_large.safetensors" },
+  depth_anything: { key: "control_depth_anything", def: "depth_anything_vitl14.pth" },
+  pose: { key: "control_pose", def: "sdpose_wholebody_fp16.safetensors" },
+};
+const ctrlBase = (p) => String(p || "").split(/[\\/]/).pop().toLowerCase();
+
+function fillCtrlSelect(sel, list, want, defBase) {
+  if (!sel) return;
+  const items = Array.isArray(list) ? list : [];
+  const opts = items.map((x) => el("option", { value: x }, x));
+  let picked = "";
+  if (want) {
+    picked = items.find((x) => x === want) || items.find((x) => ctrlBase(x) === ctrlBase(want)) || "";
+    if (!picked) {
+      opts.push(el("option", { value: want }, `${want}（不在目前清單）`));
+      picked = want;
+    }
+  } else {
+    picked = (defBase && items.find((x) => ctrlBase(x) === ctrlBase(defBase))) || items[0] || "";
+  }
+  sel.replaceChildren(...opts);
+  sel.value = picked;
+}
+
+function fillControlModels() {
+  const m = app.state?.models || {};
+  const type = F("ctrlType")?.value || "any";
+  const pre = F("ctrlPre")?.value || "none";
+  const isMoss = fam() === "moss";
+  const modelList = type === "depth_remap" ? m.control_remap : m.control_patches;
+  fillCtrlSelect(F("ctrlModel"), modelList, S.controlModels[type], CTRL_MODEL_DEF[type] || CTRL_MODEL_DEF.any);
+  if (F("ctrlModelRow")) F("ctrlModelRow").hidden = isMoss;
+  const preSpec = CTRL_PRE_MODEL[pre];
+  if (F("ctrlPreModelRow")) F("ctrlPreModelRow").hidden = isMoss || !preSpec;
+  if (preSpec) fillCtrlSelect(F("ctrlPreModel"), m[preSpec.key], S.controlPreModels[pre], preSpec.def);
+  else if (F("ctrlPreModel")) F("ctrlPreModel").replaceChildren();
+  if (F("ctrlSizeHint")) F("ctrlSizeHint").hidden = isMoss || type !== "depth_remap";
+}
+
+function rememberControlModels() {
+  const type = F("ctrlType")?.value || "any";
+  const pre = F("ctrlPre")?.value || "none";
+  if (F("ctrlModel")?.value) S.controlModels[type] = F("ctrlModel").value;
+  if (CTRL_PRE_MODEL[pre] && F("ctrlPreModel")?.value) S.controlPreModels[pre] = F("ctrlPreModel").value;
+}
+
+function controlTypeChanged() {
+  const t = F("ctrlType").value;
+  if (t === "depth_remap") {
+    F("ctrlPre").value = "depth_anything";
+    F("ctrlInvert").checked = false;
+    F("ctrlEnd").value = 1;
+    if (F("ctrlEndOut")) F("ctrlEndOut").textContent = "1";
+  } else {
+    F("ctrlPre").value = t === "depth" ? "depth" : t === "pose" ? "pose" : t === "any" ? "canny" : "none";
+    F("ctrlInvert").checked = t === "any";
+  }
+  fillControlModels();
+}
 
 const F = (id) => $("#" + id);
 // 生成頁或它的分身「詞庫」頁（借了生成頁的面板）：貼圖、Ctrl+Enter 在這兩頁都算
@@ -261,12 +331,10 @@ export function init() {
   F("sheetRefPick").onclick = async () => { const f = await pickFile(); if (f) setSheetRefFile(f); };
   F("sheetRefGallery").onclick = () => pickFromGallery(async (rec) => setSheetRef(await api("/api/to_input", { json: { id: rec.id } })));
   F("sheetRefImg").onclick = () => setSheetRef(null);
-  F("ctrlType").onchange = () => {
-    const t = F("ctrlType").value;
-    F("ctrlPre").value = t === "depth" ? "depth" : t === "pose" ? "pose" : t === "any" ? "canny" : "none";
-    F("ctrlInvert").checked = t === "any";
-    save();
-  };
+  F("ctrlType").onchange = () => { controlTypeChanged(); save(); };
+  F("ctrlPre").onchange = () => { fillControlModels(); save(); };
+  if (F("ctrlModel")) F("ctrlModel").onchange = () => { rememberControlModels(); save(); };
+  if (F("ctrlPreModel")) F("ctrlPreModel").onchange = () => { rememberControlModels(); save(); };
 
   // 輸入圖
   const setInitFile = async (f) => { try { setInit(await uploadFile(f)); } catch (e) { toast(e.message, "err"); } };
@@ -420,6 +488,7 @@ export function onState(st) {
   }
   ts.value = [...ts.options].some((o) => o.value === want) ? want : "";
   for (const id of ["hiresUpscaler", "upModel"]) fillSelect(F(id), m.upscalers || [], store.get("form", {})[id] || "4x-AnimeSharp.safetensors");
+  fillControlModels();
   // 選單都有選項了：之後以畫面上的值為準
   for (const k of Object.keys(pendingSel)) delete pendingSel[k];
   library.fillPickers();
@@ -988,6 +1057,7 @@ function familyUI() {
   F("controlBox").hidden = !mossCtl && (noLllite || !(S.mode === "txt2img" || S.mode === "img2img"));
   for (const id of ["ctrlTypeWrap", "ctrlPreWrap", "ctrlInvertRow"]) F(id).hidden = mossCtl;
   F("ctrlMossRow").hidden = !mossCtl;
+  fillControlModels();
   F("hiresBox").hidden = true;
   F("ipMethodRow").hidden = noLllite;
   const canRef = q || fam() === "moss" || fam() === "krea2";
@@ -1728,8 +1798,11 @@ export function collectParams() {
   if (S.mode === "sheet") p.sheet = { req: F("sheetReq").value.trim(), ref: S.sheetRef?.name || null };
   if (S.mode === "txt2img" || S.mode === "img2img") {
     p.hires = { enabled: false, scale: num("hiresScale"), denoise: num("hiresDenoise"), upscaler: F("hiresUpscaler").value };
-    p.control = { enabled: F("ctrlOn").checked, type: F("ctrlType").value, preprocess: F("ctrlPre").value, invert: F("ctrlInvert").checked,
+    const ctrlPre = F("ctrlPre").value;
+    p.control = { enabled: F("ctrlOn").checked, type: F("ctrlType").value, preprocess: ctrlPre, invert: F("ctrlInvert").checked,
       strength: num("ctrlStr"), start: 0, end: num("ctrlEnd"), image: S.ctrl?.name || (S.mode === "img2img" ? S.init?.name : null) };
+    if (F("ctrlModel")?.value) p.control.model = F("ctrlModel").value;
+    if (CTRL_PRE_MODEL[ctrlPre] && F("ctrlPreModel")?.value) p.control.preprocess_model = F("ctrlPreModel").value;
     if (fam() === "moss") {
       if (S.mode === "txt2img" && p.control.enabled) p.moss_control = { enabled: true, image: p.control.image, depth: F("ctrlMossDepth").checked,
         color: F("ctrlMossColor").checked, strength: p.control.strength, end: p.control.end, adapter: controlLora()?.name };
@@ -1777,7 +1850,11 @@ const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width",
 const pendingSel = {};
 
 function collectForm() {
-  const f = { mode: S.mode, loras: S.loras, init: S.init, mask: S.mask, ctrl: S.ctrl, refs: refs.get(), sheetRef: S.sheetRef, layout: lay?.get() || [], locked: S.locked };
+  rememberControlModels();
+  const f = {
+    mode: S.mode, loras: S.loras, init: S.init, mask: S.mask, ctrl: S.ctrl, refs: refs.get(), sheetRef: S.sheetRef, layout: lay?.get() || [], locked: S.locked,
+    controlModels: { ...S.controlModels }, controlPreModels: { ...S.controlPreModels },
+  };
   for (const id of FORM_IDS) { const e = F(id); if (e) f[id] = e.type === "checkbox" ? e.checked : (id in pendingSel ? pendingSel[id] : e.value); }
   return f;
 }
@@ -1796,6 +1873,8 @@ export function applyModeForm(f) {
   if (!("promptSuffix" in f) && F("promptSuffix")) F("promptSuffix").value = "";
   S.loras = (f.loras || []).map((l) => ({ ...l }));
   if (f.ctrl !== undefined) S.ctrl = f.ctrl;
+  if (f.controlModels && typeof f.controlModels === "object") S.controlModels = { ...f.controlModels };
+  if (f.controlPreModels && typeof f.controlPreModels === "object") S.controlPreModels = { ...f.controlPreModels };
   if (f.init !== undefined) S.init = f.init;
   if (f.mask !== undefined) S.mask = f.mask;
   if (f.refs !== undefined) refs.set(f.refs);
@@ -1807,6 +1886,7 @@ export function applyModeForm(f) {
   if (F("stripRefineRow") && F("stripRefine")) F("stripRefineRow").hidden = !F("stripRefine").checked;
   if (F("ipPadRow") && F("ipArea")) F("ipPadRow").hidden = F("ipArea").value !== "masked";
   if (app.state) S.family = fam();
+  fillControlModels();
   renderLoras(); showCtrl(); modelHint();
   if (F("hiresBox")) F("hiresBox").hidden = true;
   if (F("controlBox") && f.ctrlOn !== undefined) F("controlBox").open = !!f.ctrlOn;
@@ -1907,6 +1987,9 @@ export function applyParams(p, withMode = true) {
   if (p.control && !Array.isArray(p.control) && p.control.enabled) {
     set("ctrlType", p.control.type); set("ctrlPre", p.control.preprocess); set("ctrlStr", p.control.strength); set("ctrlEnd", p.control.end);
     if (p.control.invert != null) F("ctrlInvert").checked = !!p.control.invert;
+    if (p.control.type && p.control.model) S.controlModels[p.control.type] = p.control.model;
+    if (p.control.preprocess && p.control.preprocess_model) S.controlPreModels[p.control.preprocess] = p.control.preprocess_model;
+    fillControlModels();
   }
   if (p.strip) {
     set("stripTarget", p.strip.target); set("stripKeep", p.strip.keep); set("stripDenoise", p.strip.refine_denoise);
@@ -1978,6 +2061,14 @@ function paramsToForm(p) {
   }
   if (p.sheet) put("sheetReq", p.sheet.req);
   if (p.outpaint) Object.assign(f, { opTop: p.outpaint.top, opBottom: p.outpaint.bottom, opLeft: p.outpaint.left, opRight: p.outpaint.right, opFeather: p.outpaint.feather });
+  if (p.control && !Array.isArray(p.control) && p.control.enabled) {
+    f.ctrlOn = true;
+    put("ctrlType", p.control.type); put("ctrlPre", p.control.preprocess);
+    put("ctrlStr", p.control.strength); put("ctrlEnd", p.control.end);
+    if (p.control.invert != null) f.ctrlInvert = !!p.control.invert;
+    if (p.control.type && p.control.model) f.controlModels = { [p.control.type]: p.control.model };
+    if (p.control.preprocess && p.control.preprocess_model) f.controlPreModels = { [p.control.preprocess]: p.control.preprocess_model };
+  }
   if (p.layout?.length) f.layout = p.layout;
   if (p.mode === "multiref" && p.refs) f.refs = p.refs.map((r) => ({ name: r.image, width: r.width, height: r.height, role: r.role || "person" }));
   if (p.mode === "multiref" && p.moss_edit) f.refMossFormat = p.moss_edit;

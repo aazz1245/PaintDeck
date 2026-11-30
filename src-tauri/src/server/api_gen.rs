@@ -36,6 +36,18 @@ pub async fn state(State(app): State<Shared>) -> ApiResult {
                 }
             }
         }
+        // 構圖控制與前處理模型清單（選用節點：沒裝對應外掛也不影響 /api/state）
+        let optional = [
+            ("control_patches", "ModelPatchLoader", "name"),
+            ("control_remap", "AnimaLLLiteRemapApply", "lllite_name"),
+            ("control_depth", "LoadDA3Model", "model_name"),
+            ("control_depth_anything", "DepthAnythingPreprocessor", "ckpt_name"),
+        ];
+        for (k, node, field) in optional {
+            if let Ok(v) = c.options(node, field).await {
+                models.insert(k.into(), Value::Array(v));
+            }
+        }
     }
     let names = |k: &str| -> Vec<String> {
         models
@@ -52,7 +64,16 @@ pub async fn state(State(app): State<Shared>) -> ApiResult {
     let (unet_roots, lora_roots) = (p.unet_roots(), p.lora_roots());
     // SDXL 是整包 checkpoint（CheckpointLoaderSimple 的清單）：判得出 SDXL 的併進主模型清單，生成頁選單才列得到。
     // 其他 checkpoint（SAM3、SDPose、LTX 整包檔…）不列；外部資料夾同時算主模型資料夾的，同名只列一次
-    for n in names("ckpts") {
+    let ckpts = names("ckpts");
+    let control_pose: Vec<String> = ckpts
+        .iter()
+        .filter(|n| n.to_lowercase().contains("pose"))
+        .cloned()
+        .collect();
+    if !control_pose.is_empty() {
+        models.insert("control_pose".into(), json!(control_pose));
+    }
+    for n in ckpts {
         if !unets.contains(&n) && families::family_of(&unet_roots, &n) == families::SDXL {
             unets.push(n);
         }
