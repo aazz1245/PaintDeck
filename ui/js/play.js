@@ -9,7 +9,14 @@ import { app } from "./state.js";
 /** 差分用的改圖模型（跟一鍵脫衣、四視圖同一顆）；生成頁選的是 Qwen 2.1 時改用生成頁的 */
 const QWEN_EDIT = "qwen_image_2.1_turbo_int8_convrot.safetensors";
 const famOf = (m) => app.state?.models?.unet_family?.[m] || "anima";
-const curModel = () => $("#model").value;
+const curModel = () => $("#model")?.value || app.state?.models?.unets?.[0] || "";
+function pickModel(cand, fallback) {
+  const m = String(cand || "").trim();
+  if (m && !m.startsWith("wf:") && m !== "X/Y 對照表") return m;
+  const f = String(fallback || "").trim();
+  if (f && !f.startsWith("wf:") && f !== "X/Y 對照表") return f;
+  return (app.state?.models?.unets || [])[0] || "";
+}
 /** 這些欄位只跟原本那種模式有關，拿原圖參數重畫時要拿掉 */
 const DROP = ["refs", "mask", "inpaint", "upscale", "control", "strip", "sheet", "diff", "detail", "outpaint", "xy", "pose_control",
   "video_preview", "poster", "idea", "pe_prompt", "prompt_resolved", "director", "agent", "comic", "hires"];
@@ -19,7 +26,9 @@ const NO_REDRAW = ["rembg", "xy", "video", "strip", "sheet", "diff", "upscale"];
 // ---------------------------------------------------------------- 共用
 async function fullParams(rec) {
   const p = (await api(`/api/image/${rec.id}`)).params || {};
-  const q = p.model ? { ...p } : { ...gen.baseParams(), ...p };  // ComfyUI 匯入的圖沒有模型：用生成頁目前的
+  const base = gen.baseParams();
+  const q = p.model ? { ...p } : { ...base, ...p };  // ComfyUI 匯入的圖沒有模型：用生成頁目前的
+  q.model = pickModel(p.model, base.model);
   if (q.prompt_resolved) q.prompt = q.prompt_resolved;  // {紅|藍} 已經抽好的那句
   return q;
 }
@@ -143,7 +152,9 @@ export async function detail(rec, what = "face", quiet = false, customDenoise = 
 
 export async function detailFromInput(initObj, what = "face", customDenoise = null, nextNv = null) {
   try {
-    const p = { ...gen.baseParams(), ...(initObj?.params || {}), init_image: initObj.name };
+    const base = gen.baseParams();
+    const p = { ...base, ...(initObj?.params || {}), init_image: initObj.name };
+    p.model = pickModel(initObj?.params?.model, base.model);
     toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
     const denoise = customDenoise != null ? customDenoise : +($("#upSamDenoise")?.value || $("#detailDenoise")?.value || 0.4);
     const res = await api("/api/detail", { json: { params: p, what, denoise } });

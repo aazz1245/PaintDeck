@@ -160,6 +160,23 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     }
     let extra = b.get("extra").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let n = masks.len();
+    // 原圖（或純放大圖／外部匯入圖）若沒有記錄有效主模型，自動補一個 ComfyUI 現有的 UNET 模型，免得 UNETLoader 收到空字串失敗
+    let model_empty = p
+        .get("model")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().is_empty() || s.starts_with("wf:"))
+        .unwrap_or(true);
+    if model_empty {
+        let unets = app.comfy.options("UNETLoader", "unet_name").await.unwrap_or_default();
+        let unet_names: Vec<&str> = unets.iter().filter_map(Value::as_str).collect();
+        let picked = unet_names
+            .iter()
+            .copied()
+            .find(|u| u.to_lowercase().contains("anima"))
+            .or_else(|| unet_names.first().copied())
+            .ok_or_else(|| bad("找不到可用的繪圖主模型來重畫臉部（UNETLoader 清單為空）"))?;
+        p.insert("model".into(), json!(picked));
+    }
     p.insert("mode".into(), json!("detail"));
     p.insert("init_image".into(), json!(init));
     p.insert("detail".into(), json!({"masks": masks, "what": what, "extra": extra, "from_mode": mode}));
