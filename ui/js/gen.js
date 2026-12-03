@@ -492,7 +492,7 @@ export function onState(st) {
   // 選單都有選項了：之後以畫面上的值為準
   for (const k of Object.keys(pendingSel)) delete pendingSel[k];
   library.fillPickers();
-  if (!F("negative").value) F("negative").value = fam() === "custom" ? "" : st.settings?.negative || "";  // 工作流：空白＝照工作流自己的負面提示詞
+  if (!F("negative").value) F("negative").value = (fam() === "custom" || fam() === "krea2") ? "" : st.settings?.negative || "";  // 工作流／Krea 2：空白
   // 已加入的 LoRA 同步最新的上下限設定（例如滑桿的可用範圍）
   const meta = Object.fromEntries((m.loras || []).map((x) => [x.name, x]));
   for (const l of S.loras) if (meta[l.name]) Object.assign(l, { min: meta[l.name].min, max: meta[l.name].max, slider: meta[l.name].slider });
@@ -1049,7 +1049,10 @@ function layAspect() {
 
 // LLLite 只有 Anima 有：Qwen 2.1、MOSS-Image 的構圖控制、LLLite 重繪都不適用
 function familyUI() {
-  const q = fam() === "qwen21", noLllite = fam() !== "anima";
+  const q = fam() === "qwen21", noLllite = fam() !== "anima", isKrea2 = fam() === "krea2";
+  if (F("secPromptPrefix")) F("secPromptPrefix").hidden = isKrea2;
+  if (F("negDetails")) F("negDetails").hidden = isKrea2;
+  if (isKrea2 && activePromptId === "promptPrefix") setActivePrompt("prompt");
   F("layBox").hidden = !layOn();
   // MOSS：文生圖用色彩／深度控制（另一套欄位，graphs.rs moss_control）
   const mossCtl = fam() === "moss" && S.mode === "txt2img";
@@ -1520,7 +1523,7 @@ export function triggerWords() {
 
 export function getRawPrompt() {
   const parts = [
-    F("promptPrefix")?.value?.trim() || "",
+    fam() === "krea2" ? "" : (F("promptPrefix")?.value?.trim() || ""),
     F("prompt")?.value?.trim() || "",
     F("promptSuffix")?.value?.trim() || ""
   ].filter(Boolean);
@@ -1746,12 +1749,13 @@ function applyTags(text, replace) {
 
 // ---------------------------------------------------------------- 收集／套用參數
 export function collectParams() {
+  const isKrea2 = fam() === "krea2";
   const p = {
     mode: S.mode === "booru" ? (S.init ? "img2img" : "txt2img") : S.mode, model: F("model").value, turbo_lora: (!isTurboModel() && F("turboLora").value) || false,
-    prompt: [F("promptPrefix")?.value?.trim() || "", promptsec.forModel(F("prompt").value).trim(), F("promptSuffix")?.value?.trim() || ""].filter(Boolean).join(", "),
-    promptPrefix: F("promptPrefix")?.value || "",
+    prompt: [isKrea2 ? "" : (F("promptPrefix")?.value?.trim() || ""), promptsec.forModel(F("prompt").value).trim(), F("promptSuffix")?.value?.trim() || ""].filter(Boolean).join(", "),
+    promptPrefix: isKrea2 ? "" : (F("promptPrefix")?.value || ""),
     promptSuffix: F("promptSuffix")?.value || "",
-    negative: F("negative").value.trim(),
+    negative: isKrea2 ? "" : F("negative").value.trim(),
     steps: +F("steps").value, cfg: +F("cfg").value, sampler: F("sampler").value, scheduler: F("scheduler").value,
     seed: F("seed").value.trim() === "" ? null : +F("seed").value,
     width: +F("width").value, height: +F("height").value,
@@ -2202,7 +2206,7 @@ async function generate() {
   }
   const count = S.mode === "upscale" ? 1 : +F("count").value;
   // 批次：每一行各送一次（AI 改寫的紀錄只對整框有意義，拿掉）
-  const prefix = F("promptPrefix")?.value?.trim() || "";
+  const prefix = fam() === "krea2" ? "" : (F("promptPrefix")?.value?.trim() || "");
   const suffix = F("promptSuffix")?.value?.trim() || "";
   const bodyLines = F("prompt")?.value?.split("\n").map((s) => s.trim()).filter(Boolean) || [];
   const lines = batch
