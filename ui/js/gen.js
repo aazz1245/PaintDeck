@@ -820,7 +820,6 @@ const KREA2_DEFAULTS = {
     { name: "krea2\\light_c1-st2000.safetensors", strength: 0.4 },
     { name: "krea2\\Krea2Rella_c1-st8000.safetensors", strength: 0.4 },
     { name: "krea2\\KREA_MIDJ_1.safetensors", strength: 0.5 },
-    { name: "krea2\\z3zz4-k2-5_c1-st6000.safetensors", strength: 0.55 },
     { name: "krea2\\si_(wooupp)_000001000.safetensors", strength: 0.6 },
   ],
 };
