@@ -117,12 +117,6 @@
         <div><span class="sub">Turbo CFG（後段）</span><input type="number" id="khTurboCfg" min="1" max="15" step="0.1" value="1"></div>
         <div class="span2"><span class="sub">Shift（ModelSamplingFlux 固定偏移）</span><input type="number" id="khShift" min="0" max="10" step="0.05" value="1.15"></div>
       </div>
-      <div class="chips" id="khSizes">
-        <button class="chip" type="button" data-w="1728" data-h="2304">直 1728×2304 (2K)</button>
-        <button class="chip" type="button" data-w="2048" data-h="2048">方 2048×2048 (2K)</button>
-        <button class="chip" type="button" data-w="2304" data-h="1728">橫 2304×1728 (2K)</button>
-        <button class="chip" type="button" data-w="2688" data-h="1536">寬 2688×1536 (2K)</button>
-      </div>
       <div class="muted sm">官方推薦：Raw 跑 0→2 步（CFG 2.5，空負面）＋ Turbo 接手 2→8 步（CFG 1.0，同種子），兩段固定 <code>shift 1.15</code>、<code>euler</code>／<code>simple</code>。LoRA 卡匣的 Krea 2 LoRA 會同時套用到兩段。</div>
     </section>
 
@@ -340,6 +334,12 @@
     <section class="group" id="sizeBox">
       <div class="lbl" data-silk="FRAME">尺寸 <span class="vfd g sm" id="sizeInfo"></span></div>
       <div class="chips" id="sizeChips"></div>
+      <div class="chips" id="khSizes" hidden>
+        <button class="chip" type="button" data-w="1728" data-h="2304">直 1728×2304 (2K)</button>
+        <button class="chip" type="button" data-w="2048" data-h="2048">方 2048×2048 (2K)</button>
+        <button class="chip" type="button" data-w="2304" data-h="1728">橫 2304×1728 (2K)</button>
+        <button class="chip" type="button" data-w="2688" data-h="1536">寬 2688×1536 (2K)</button>
+      </div>
       <div class="row gap" id="sizeInputs">
         <input type="number" id="width" step="16" min="256" max="2048" aria-label="寬"><button class="icon" id="swapWH" type="button" title="交換寬高" aria-label="交換寬高">⇄</button><input type="number" id="height" step="16" min="256" max="2048" aria-label="高">
       </div>

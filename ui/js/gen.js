@@ -1204,6 +1204,8 @@ export function syncUpscaleUI() {
   // 放大模式只保留 3 段流水線（1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大）：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y 與重複的附加修臉
   const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
+  if (mode === "krea2_hybrid" && F("modelBox")) F("modelBox").hidden = true;
+  if (F("khSizes")) F("khSizes").hidden = mode !== "krea2_hybrid";
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
   setDockVisible("extra", showAiStack);
