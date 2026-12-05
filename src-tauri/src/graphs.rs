@@ -1126,6 +1126,109 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             let im = g.decode(&smp, w0, h0);
             (img, w, h) = hires(&mut g, im, p, &model, &pos, &neg, seed, w0, h0, lay.as_ref(), &negative);
         }
+        "krea2_hybrid" => {
+            // Krea 2 Hybrid 雙模型接力採樣（官方推薦：Raw 前段帶 CFG 定構圖 + Turbo 後段免 CFG 精修）
+            // 兩段皆套用 ModelSamplingFlux(base_shift=shift, max_shift=shift, width=w0, height=h0)，
+            // 並使用同一種子與排程透過兩個 KSamplerAdvanced 接力完成。
+            g.family = "krea2".to_string();
+            fam = "krea2".to_string();
+            let kh = p.get("krea2_hybrid").filter(|v| v.is_object()).unwrap_or(&empty);
+            let raw_model = s(kh.get("raw_model"), "").trim().to_string();
+            let turbo_model = s(kh.get("turbo_model"), "").trim().to_string();
+            if raw_model.is_empty() || turbo_model.is_empty() {
+                return err("Krea 2 Hybrid 缺少 Raw 模型或 Turbo 模型");
+            }
+            let (w0, h0) = (
+                snap(f(p.get("width"), 1728.0), 16, 256),
+                snap(f(p.get("height"), 2304.0), 16, 256),
+            );
+            let total_steps = i(kh.get("steps").or_else(|| p.get("steps")), 8).clamp(2, 100);
+            let split_step = i(kh.get("split_step"), 2).clamp(1, total_steps - 1);
+            let raw_cfg = f(kh.get("raw_cfg"), 2.5);
+            let turbo_cfg = f(kh.get("turbo_cfg"), 1.0);
+            let shift = f(kh.get("shift"), 1.15);
+            let sampler_name = s(p.get("sampler"), "euler");
+            let scheduler_name = s(p.get("scheduler"), "simple");
+
+            let build_krea2_stage = |g: &mut Graph, model_name: &str| -> Ref {
+                let mut m = g.add(
+                    "UNETLoader",
+                    json!({"unet_name": model_name, "weight_dtype": "default"}),
+                );
+                if let Some(Value::Array(ls)) = p.get("loras") {
+                    for l in ls {
+                        let enabled = l.get("enabled").map(|v| truthy(Some(v))).unwrap_or(true);
+                        let st = f(l.get("strength"), 1.0);
+                        if enabled && st != 0.0 {
+                            m = g.add(
+                                "LoraLoaderModelOnly",
+                                json!({"model": m, "lora_name": l.get("name"), "strength_model": st}),
+                            );
+                        }
+                    }
+                }
+                g.add(
+                    "ModelSamplingFlux",
+                    json!({
+                        "model": m,
+                        "max_shift": shift,
+                        "base_shift": shift,
+                        "width": w0,
+                        "height": h0,
+                    }),
+                )
+            };
+
+            let m_raw = build_krea2_stage(&mut g, &raw_model);
+            let m_turbo = build_krea2_stage(&mut g, &turbo_model);
+            let pos = g.text(&prompt);
+            let neg_raw = g.text("");
+            let neg_turbo = if turbo_cfg <= 1.0 {
+                g.add("ConditioningZeroOut", json!({"conditioning": pos}))
+            } else {
+                neg_raw.clone()
+            };
+            let lat0 = g.empty_latent(w0, h0);
+            let lat1 = g.add(
+                "KSamplerAdvanced",
+                json!({
+                    "model": m_raw,
+                    "add_noise": "enable",
+                    "noise_seed": seed,
+                    "steps": total_steps,
+                    "cfg": raw_cfg,
+                    "sampler_name": sampler_name,
+                    "scheduler": scheduler_name,
+                    "positive": pos,
+                    "negative": neg_raw,
+                    "latent_image": lat0,
+                    "start_at_step": 0,
+                    "end_at_step": split_step,
+                    "return_with_leftover_noise": "enable",
+                }),
+            );
+            let lat2 = g.add(
+                "KSamplerAdvanced",
+                json!({
+                    "model": m_turbo,
+                    "add_noise": "disable",
+                    "noise_seed": seed,
+                    "steps": total_steps,
+                    "cfg": turbo_cfg,
+                    "sampler_name": sampler_name,
+                    "scheduler": scheduler_name,
+                    "positive": pos,
+                    "negative": neg_turbo,
+                    "latent_image": lat1,
+                    "start_at_step": split_step,
+                    "end_at_step": total_steps,
+                    "return_with_leftover_noise": "disable",
+                }),
+            );
+            img = g.decode(&lat2, w0, h0);
+            w = w0;
+            h = h0;
+        }
         "img2img" => {
             let init = p.get("init_image").cloned().unwrap_or(Value::Null);
             let (ow, oh) = image_size(&inp(&init))?;
@@ -2609,5 +2712,55 @@ mod tests {
         assert_eq!(da.len(), 1);
         assert_eq!(da[0]["inputs"]["ckpt_name"], "depth_anything_vitb14.pth");
         assert_eq!(da[0]["inputs"]["resolution"], 512);
+    }
+
+    #[test]
+    fn krea2_hybrid_graph() {
+        let (g, info) = build(
+            &json!({
+                "mode": "krea2_hybrid",
+                "prompt": "anime illustration of a girl",
+                "width": 1728,
+                "height": 2304,
+                "seed": 42,
+                "sampler": "euler",
+                "scheduler": "simple",
+                "loras": [{"name": "krea2_style.safetensors", "strength": 0.6}],
+                "krea2_hybrid": {
+                    "raw_model": "krea2_anime_tuned_raw_fp8_scaled.safetensors",
+                    "turbo_model": "krea2_anime_tuned_turbo_fp8_scaled.safetensors",
+                    "steps": 8,
+                    "split_step": 2,
+                    "raw_cfg": 2.5,
+                    "turbo_cfg": 1.0,
+                    "shift": 1.15
+                }
+            }),
+            Path::new("."),
+            0,
+        )
+        .unwrap();
+        assert_eq!(info["family"], "krea2");
+        assert_eq!(info["width"], 1728);
+        assert_eq!(info["height"], 2304);
+        let unets: Vec<_> = g.values().filter(|v| v["class_type"] == "UNETLoader").collect();
+        assert_eq!(unets.len(), 2);
+        let shifts: Vec<_> = g.values().filter(|v| v["class_type"] == "ModelSamplingFlux").collect();
+        assert_eq!(shifts.len(), 2);
+        assert!(shifts.iter().all(|s| s["inputs"]["base_shift"] == 1.15 && s["inputs"]["max_shift"] == 1.15));
+        let ksa: Vec<_> = g.values().filter(|v| v["class_type"] == "KSamplerAdvanced").collect();
+        assert_eq!(ksa.len(), 2);
+        let s1 = ksa.iter().find(|k| k["inputs"]["start_at_step"] == 0).unwrap();
+        let s2 = ksa.iter().find(|k| k["inputs"]["start_at_step"] == 2).unwrap();
+        assert_eq!(s1["inputs"]["end_at_step"], 2);
+        assert_eq!(s1["inputs"]["cfg"], 2.5);
+        assert_eq!(s1["inputs"]["add_noise"], "enable");
+        assert_eq!(s1["inputs"]["return_with_leftover_noise"], "enable");
+        assert_eq!(s2["inputs"]["end_at_step"], 8);
+        assert_eq!(s2["inputs"]["cfg"], 1.0);
+        assert_eq!(s2["inputs"]["add_noise"], "disable");
+        assert_eq!(s2["inputs"]["return_with_leftover_noise"], "disable");
+        assert_eq!(s1["inputs"]["noise_seed"], s2["inputs"]["noise_seed"]);
+        assert_eq!(g.values().filter(|v| v["class_type"] == "LoraLoaderModelOnly").count(), 2);
     }
 }

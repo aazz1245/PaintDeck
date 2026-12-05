@@ -161,7 +161,7 @@ const num = (id) => parseFloat(F(id).value);
 // 內建畫得出來的模型家族（families.rs 的 BUILTIN）；SDXL、Flux、SD1.5 這些靠匯入的工作流組
 const BUILTIN_FAMS = ["anima", "qwen21", "moss", "krea2", "sdxl"];
 // 設定頁匯入的生圖工作流組（值是 wf:<id>）算 custom：模型照工作流，步數、CFG 預設也照工作流（可勾「用生成頁的」）
-const fam = (name = F("model").value) => (name || "").startsWith("wf:") ? "custom" : app.state?.models?.unet_family?.[name] || "anima";
+const fam = (name = F("model").value) => S.mode === "krea2_hybrid" ? "krea2" : (name || "").startsWith("wf:") ? "custom" : app.state?.models?.unet_family?.[name] || "anima";
 // 選到的工作流組（/api/state 的 models.image_workflows 其中一筆：{id, name, modes, family, options}）；不是工作流或找不到就是 null
 const wfSet = (name = F("model").value) => ((name || "").startsWith("wf:") ? (app.state?.models?.image_workflows || []).find((w) => w.id === name) || null : null);
 // 工作流組的模型家族（看檔頭；認不出來＝null：LoRA 就都不篩）
@@ -217,6 +217,14 @@ export function init() {
   const chips = F("sizeChips");
   for (const [label, w, h] of SIZES) chips.append(el("button", { class: "chip", "data-w": w, "data-h": h, onclick: () => { F("width").value = w; F("height").value = h; syncSize(); save(); } }, label));
   F("swapWH").onclick = () => { [F("width").value, F("height").value] = [F("height").value, F("width").value]; syncSize(); save(); };
+  F("khSizes")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-w][data-h]");
+    if (!b) return;
+    F("width").value = +b.dataset.w;
+    F("height").value = +b.dataset.h;
+    syncSize();
+    save();
+  });
   ["width", "height"].forEach((id) => F(id).addEventListener("input", syncSize));
   F("autoSize").onchange = () => { syncSize(); save(); };
 
@@ -536,6 +544,28 @@ function fillModels(m) {
   paintDirsPending(m.dirs_pending);
   paintComfyUpdated(m.comfy_updated);
   checkBasic(m);
+  fillKrea2HybridModels(m);
+}
+
+function fillKrea2HybridModels(m) {
+  const fams = m.unet_family || {};
+  const krea2 = (m.unets || []).filter((x) => fams[x] === "krea2");
+  const saved = store.get("modeForms", {})?.krea2_hybrid || store.get("form", {}) || {};
+  const fillOne = (id, preferRe) => {
+    const sel = F(id);
+    if (!sel) return;
+    const want = sel.value || pendingSel[id] || saved[id] || "";
+    sel.innerHTML = "";
+    for (const x of krea2) sel.append(el("option", { value: x }, x.replace(/\.safetensors$/, "")));
+    if (want && krea2.includes(want)) sel.value = want;
+    else {
+      const auto = krea2.find((x) => preferRe.test(x)) || krea2[0] || "";
+      if (auto) sel.value = auto;
+    }
+    delete pendingSel[id];
+  };
+  fillOne("khRawModel", /raw/i);
+  fillOne("khTurboModel", /turbo/i);
 }
 
 // 加了外部模型資料夾、ComfyUI 還沒讀到：提醒重開（後端 model_dirs::pending_restart）。「不要再提醒」只記這一組資料夾，之後又加新的會再提醒
@@ -1116,7 +1146,18 @@ export function loadModeForm(mode) {
 }
 
 export function initModeDefaults(mode) {
-  if (mode === "inpaint") {
+  if (mode === "krea2_hybrid") {
+    if (F("width")) F("width").value = 1728;
+    if (F("height")) F("height").value = 2304;
+    if (F("khSteps")) F("khSteps").value = 8;
+    if (F("khSplit")) F("khSplit").value = 2;
+    if (F("khRawCfg")) F("khRawCfg").value = 2.5;
+    if (F("khTurboCfg")) F("khTurboCfg").value = 1;
+    if (F("khShift")) F("khShift").value = 1.15;
+    pick("sampler", "euler");
+    pick("scheduler", "simple");
+    if (app.state?.models) fillKrea2HybridModels(app.state.models);
+  } else if (mode === "inpaint") {
     if (fam() === "qwen21") F("denoise").value = 0.9;
     else if (fam() === "anima" && F("ipMethod")?.value === "lllite") F("denoise").value = 1;
     else F("denoise").value = 0.75;
@@ -1190,7 +1231,9 @@ export function setMode(mode) {
   S.mode = mode;
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
   loadModeForm(mode);
-  const needInit = mode !== "txt2img" && mode !== "multiref" && mode !== "booru";
+  const needInit = mode !== "txt2img" && mode !== "multiref" && mode !== "booru" && mode !== "krea2_hybrid";
+  if (F("modelBox")) F("modelBox").hidden = mode === "krea2_hybrid";
+  if (F("krea2HybridBox")) F("krea2HybridBox").hidden = mode !== "krea2_hybrid";
   F("refBox").hidden = mode !== "multiref";
   F("initBox").hidden = !needInit;
   F("maskEdit").hidden = mode !== "inpaint";
@@ -1762,7 +1805,25 @@ export function collectParams() {
     loras: S.loras.filter((l) => l.enabled && !mismatch(l)).map((l) => ({ name: l.name, strength: l.strength })),
   };
   Object.assign(p, pe.paramsFor(p.prompt));  // AI 改寫：原始想法與改寫結果一起存進圖庫
-  if (S.mode !== "txt2img" && S.mode !== "multiref") p.init_image = S.init?.name;
+  if (S.mode !== "txt2img" && S.mode !== "multiref" && S.mode !== "krea2_hybrid") p.init_image = S.init?.name;
+  if (S.mode === "krea2_hybrid") {
+    const rawModel = F("khRawModel")?.value || "";
+    const turboModel = F("khTurboModel")?.value || "";
+    const steps = +(F("khSteps")?.value || 8);
+    const rawCfg = +(F("khRawCfg")?.value || 2.5);
+    p.model = turboModel || rawModel || p.model;
+    p.steps = steps;
+    p.cfg = rawCfg;
+    p.krea2_hybrid = {
+      raw_model: rawModel,
+      turbo_model: turboModel,
+      steps,
+      split_step: +(F("khSplit")?.value || 2),
+      raw_cfg: rawCfg,
+      turbo_cfg: +(F("khTurboCfg")?.value ?? 1.0),
+      shift: +(F("khShift")?.value ?? 1.15),
+    };
+  }
   if (S.mode === "multiref") {
     p.refs = refs.get().map((r) => ({ image: r.name, role: r.role, width: r.width, height: r.height }));
     p.size_mode = F("autoSize").checked ? "auto" : "fixed"; p.pixels = 1024 * 1024; p.ref_pixels = +F("refPixels").value;
@@ -1844,6 +1905,7 @@ export function baseParams() {
 }
 
 const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+  "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
   "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise", "batchLines"];
@@ -1932,6 +1994,7 @@ function restore() {
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4, batchLines: false,
     steps: 8, cfg: 1, count: "4", mode: "txt2img",
+    khSteps: 8, khSplit: 2, khRawCfg: 2.5, khTurboCfg: 1, khShift: 1.15,
   };
   const saved = store.get("form", {});
   const activeMode = saved.mode || d.mode;
@@ -1954,7 +2017,7 @@ function defTurbo() {
 
 export function applyParams(p, withMode = true) {
   if (!p) return toast("這張圖沒有可用的生成參數", "err");
-  const targetMode = ["img2img", "inpaint", "outpaint", "upscale", "strip", "sheet", "multiref"].includes(p.mode) ? p.mode : "txt2img";
+  const targetMode = ["img2img", "inpaint", "outpaint", "upscale", "strip", "sheet", "multiref", "krea2_hybrid"].includes(p.mode) ? p.mode : "txt2img";
   if (withMode && S.mode !== targetMode) setMode(targetMode);
   const set = (id, v) => {
     const e = F(id);
@@ -2002,6 +2065,12 @@ export function applyParams(p, withMode = true) {
   }
   if (p.sheet) set("sheetReq", p.sheet.req);
   if (p.outpaint) { set("opTop", p.outpaint.top); set("opBottom", p.outpaint.bottom); set("opLeft", p.outpaint.left); set("opRight", p.outpaint.right); set("opFeather", p.outpaint.feather); }
+  if (p.krea2_hybrid) {
+    set("khRawModel", p.krea2_hybrid.raw_model); set("khTurboModel", p.krea2_hybrid.turbo_model);
+    set("khSteps", p.krea2_hybrid.steps); set("khSplit", p.krea2_hybrid.split_step);
+    set("khRawCfg", p.krea2_hybrid.raw_cfg); set("khTurboCfg", p.krea2_hybrid.turbo_cfg);
+    set("khShift", p.krea2_hybrid.shift);
+  }
   lay.set(p.layout || []); layCount();  // 重用參數＝重現那張圖：沒有框的圖會把框清掉
   if (p.layout?.length) F("layBox").open = true;
   renderLoras(); modelHint();
@@ -2045,7 +2114,7 @@ function applyLibSet(data) {
 
 // 圖片的生成參數 → 表單格式（「存到提示詞庫」用，不會動到目前的表單）
 function paramsToForm(p) {
-  const keepMode = ["multiref", "img2img", "inpaint", "outpaint", "upscale", "strip", "sheet"].includes(p.mode);
+  const keepMode = ["multiref", "img2img", "inpaint", "outpaint", "upscale", "strip", "sheet", "krea2_hybrid"].includes(p.mode);
   const f = { mode: keepMode ? p.mode : "txt2img", loras: (p.loras || []).map((l) => ({ ...l, enabled: true })) };
   const put = (k, v) => { if (v !== undefined && v !== null) f[k] = v; };
   put("promptPrefix", p.promptPrefix);
@@ -2079,6 +2148,12 @@ function paramsToForm(p) {
     put("refKrea2Mode", p.krea2_style.mode); put("refKrea2Fit", p.krea2_style.fit);
     put("refKrea2Str", p.krea2_style.style_strength); put("refKrea2RefK", p.krea2_style.ref_k_strength);
     put("refKrea2Primary", p.krea2_style.primary_reference); put("refKrea2Ratio", p.krea2_style.first_phase_ratio);
+  }
+  if (p.mode === "krea2_hybrid" && p.krea2_hybrid) {
+    put("khRawModel", p.krea2_hybrid.raw_model); put("khTurboModel", p.krea2_hybrid.turbo_model);
+    put("khSteps", p.krea2_hybrid.steps); put("khSplit", p.krea2_hybrid.split_step);
+    put("khRawCfg", p.krea2_hybrid.raw_cfg); put("khTurboCfg", p.krea2_hybrid.turbo_cfg);
+    put("khShift", p.krea2_hybrid.shift);
   }
   return f;
 }
@@ -2141,6 +2216,8 @@ async function generate() {
         }
       }
     }
+  } else if (S.mode === "krea2_hybrid") {
+    if (!p.krea2_hybrid?.raw_model || !p.krea2_hybrid?.turbo_model) return toast("Krea 2 Hybrid 需要同時選擇 Raw 模型與 Turbo 模型（請確認 diffusion_models 資料夾裡有 Krea 2 模型）", "err");
   } else if (S.mode === "booru") {
     if (!p.init_image && !p.prompt) return toast("畫廊模式：請先在畫廊點選圖片設為輸入圖，或選取標籤填入提示詞", "err");
   } else if (S.mode !== "txt2img" && !p.init_image) return toast("請先放入一張圖片", "err");

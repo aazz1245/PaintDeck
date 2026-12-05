@@ -389,6 +389,7 @@ const MAX_COUNT: i64 = 32;
 fn missing_params(p: &Map<String, Value>) -> Vec<&'static str> {
     let need: &[&str] = match p.get("mode").and_then(Value::as_str).unwrap_or("txt2img") {
         "txt2img" => &["width", "height", "steps", "cfg"],
+        "krea2_hybrid" => &["width", "height"],
         "img2img" | "inpaint" | "outpaint" | "multiref" | "detail" if p.get("image_workflow").is_none_or(Value::is_null) => &["steps", "cfg"],
         _ => &[],
     };
@@ -540,8 +541,27 @@ fn prepare(app: &Shared, mut p: Map<String, Value>) -> Result<Prepared, super::A
     let fam: String;
     // 篩 LoRA 用的家族；None＝不篩（工作流組認不出家族）
     let lora_fam: Option<String>;
-    let from_set = model.strip_prefix(image_wf::PREFIX).map(str::to_string);
-    if let Some(id) = &from_set {
+    let from_set = if mode == "krea2_hybrid" {
+        None
+    } else {
+        model.strip_prefix(image_wf::PREFIX).map(str::to_string)
+    };
+    if mode == "krea2_hybrid" {
+        let kh = p.get("krea2_hybrid").and_then(Value::as_object);
+        let raw_m = kh.and_then(|o| o.get("raw_model")).and_then(Value::as_str).unwrap_or("").trim();
+        let turbo_m = kh.and_then(|o| o.get("turbo_model")).and_then(Value::as_str).unwrap_or("").trim();
+        if raw_m.is_empty() || turbo_m.is_empty() {
+            return Err(bad("Krea 2 Hybrid 需要同時選擇「一階段 Raw 模型」與「二階段 Turbo 模型」"));
+        }
+        for mname in [raw_m, turbo_m] {
+            if let Some(e) = families::missing_model(&paths.unet_roots(), mname) {
+                return Err(bad(e));
+            }
+        }
+        p.insert("model".into(), json!(turbo_m));
+        fam = families::KREA2.to_string();
+        lora_fam = Some(fam.clone());
+    } else if let Some(id) = &from_set {
         // 生成頁模型選單選了「⚙ 工作流：…」：模型照工作流，模式限它有的
         let modes = || image_wf::MODES.map(image_wf::mode_name).join("、");
         if !image_wf::MODES.contains(&mode.as_str()) {

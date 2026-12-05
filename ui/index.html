@@ -74,6 +74,7 @@
       <button data-mode="inpaint" data-ic="inpaint" type="button">局部重繪</button>
       <button data-mode="outpaint" data-ic="expand" type="button" title="把畫面往上下左右延伸出去：橫圖變直圖、補出被裁掉的身體或背景">擴圖</button>
       <button data-mode="multiref" data-ic="multi" type="button" title="多張參考圖組合：換裝、換場景、照姿勢、合照…（Qwen 2.1）">多圖參考</button>
+      <button data-mode="krea2_hybrid" data-ic="t2i" type="button" title="Krea 2 Hybrid 雙模型接力採樣：前段 Raw（帶 CFG 定構圖）＋後段 Turbo（免 CFG 精修），推薦 2K 出圖">Krea2 Hybrid</button>
       <button data-mode="upscale" data-ic="zoom" type="button">放大</button>
       <button data-mode="strip" data-ic="i2i" type="button" hidden></button>
       <button data-mode="sheet" data-ic="multi" type="button" title="角色四視圖（設定稿）一次改：換衣服、改顏色、脫衣，每個視角同步改（Qwen 2.1，不用切模型）">四視圖</button>
@@ -103,6 +104,26 @@
       <div class="warnbox sm" id="otherModels" hidden><span id="otherModelsText"></span> <button class="akey sm go" id="otherModelsGo" type="button">去匯入工作流</button></div>
       <!-- 基本版的檔只裝了一半（安裝中途關掉）：提醒去補（gen.js checkBasic） -->
       <div class="warnbox sm" id="basicMissing" hidden><span id="basicMissingText"></span> <a class="akey sm go" href="/setup#models">去補下載</a> <button class="akey sm" id="basicMissingHide" type="button">不要再提醒</button></div>
+    </section>
+
+    <section class="group" id="krea2HybridBox" hidden>
+      <span class="lbl" data-silk="HYBRID">Krea 2 Hybrid 雙模型採樣</span>
+      <div class="grid2">
+        <div class="span2"><span class="sub">1. 前段模型（Raw，帶 CFG 定構圖）</span><select id="khRawModel" aria-label="Hybrid Raw 模型"></select></div>
+        <div class="span2"><span class="sub">2. 後段模型（Turbo，免 CFG 精修）</span><select id="khTurboModel" aria-label="Hybrid Turbo 模型"></select></div>
+        <div><span class="sub">總步數</span><input type="number" id="khSteps" min="2" max="50" step="1" value="8"></div>
+        <div><span class="sub">切換步數（Raw → Turbo）</span><input type="number" id="khSplit" min="1" max="49" step="1" value="2"></div>
+        <div><span class="sub">Raw CFG（前段）</span><input type="number" id="khRawCfg" min="1" max="15" step="0.1" value="2.5"></div>
+        <div><span class="sub">Turbo CFG（後段）</span><input type="number" id="khTurboCfg" min="1" max="15" step="0.1" value="1"></div>
+        <div class="span2"><span class="sub">Shift（ModelSamplingFlux 固定偏移）</span><input type="number" id="khShift" min="0" max="10" step="0.05" value="1.15"></div>
+      </div>
+      <div class="chips" id="khSizes">
+        <button class="chip" type="button" data-w="1728" data-h="2304">直 1728×2304 (2K)</button>
+        <button class="chip" type="button" data-w="2048" data-h="2048">方 2048×2048 (2K)</button>
+        <button class="chip" type="button" data-w="2304" data-h="1728">橫 2304×1728 (2K)</button>
+        <button class="chip" type="button" data-w="2688" data-h="1536">寬 2688×1536 (2K)</button>
+      </div>
+      <div class="muted sm">官方推薦：Raw 跑 0→2 步（CFG 2.5，空負面）＋ Turbo 接手 2→8 步（CFG 1.0，同種子），兩段固定 <code>shift 1.15</code>、<code>euler</code>／<code>simple</code>。LoRA 卡匣的 Krea 2 LoRA 會同時套用到兩段。</div>
     </section>
 
     <!-- 選了「⚙ 生圖工作流」才出現：照工作流每個節點的欄位長出來的參數面板（wfpanel.js） -->
