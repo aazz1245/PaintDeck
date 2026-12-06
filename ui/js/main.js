@@ -38,6 +38,7 @@ function showPage(p) {
   app.page = p;
   $$("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.page === p); b.setAttribute("aria-selected", String(b.dataset.page === p)); });
   $$(".page").forEach((pg) => pg.classList.toggle("on", pg.id === `page-${p}`));
+  if (p === "gen") gen.onShow?.();
   if (p === "taglib") taglibPage.show();
   if (p === "gallery") gallery.show();
   if (p === "assets") assets.show();

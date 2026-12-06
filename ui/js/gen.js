@@ -1188,11 +1188,22 @@ export function initModeDefaults(mode) {
 
 function setDockVisible(id, visible) {
   const node = $(`[data-dock="${id}"]`);
-  const host = node?.closest?.(".dock-panel") || node;
-  if (host) {
-    host.classList.toggle("mode-hidden", !visible);
-    if (!host.classList.contains("dock-panel")) host.hidden = !visible;
+  if (!node) return;
+  const panel = node.closest?.(".dock-panel");
+  if (panel) {
+    panel.classList.toggle("mode-hidden", !visible);
+    node.classList.remove("mode-hidden");
+    node.hidden = false;
+  } else {
+    node.classList.toggle("mode-hidden", !visible);
+    node.hidden = !visible;
   }
+}
+
+export function onShow() {
+  familyUI();
+  syncUpscaleUI();
+  promptx.refresh?.();
 }
 
 export function syncUpscaleUI() {
@@ -1962,9 +1973,11 @@ export function applyModeForm(f) {
 }
 
 function applyForm(f) {
+  const target = f.mode || "txt2img";
+  S.mode = target;
   applyModeForm(f);
   if (app.state) S.family = fam();
-  setMode(f.mode || "txt2img");
+  setMode(target);
 }
 
 const save = () => {

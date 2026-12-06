@@ -50,7 +50,7 @@ function setupHl(ta, hl) {
   if (!ta || !hl) return;
   ta.addEventListener("input", refresh);
   ta.addEventListener("scroll", () => { hl.scrollTop = ta.scrollTop; });
-  new ResizeObserver(() => { hl.style.height = ta.offsetHeight + "px"; }).observe(ta);
+  new ResizeObserver(() => { if (ta.offsetHeight > 0) hl.style.height = ta.offsetHeight + "px"; }).observe(ta);
 }
 
 // ---------------------------------------------------------------- 高亮與長度
@@ -73,6 +73,7 @@ function renderHl(ta, hl) {
     last = m.index + m[0].length;
   }
   hl.innerHTML = html + esc(v.slice(last)) + "\n";
+  if (ta.offsetHeight > 0) hl.style.height = ta.offsetHeight + "px";
   hl.scrollTop = ta.scrollTop;
 }
 
