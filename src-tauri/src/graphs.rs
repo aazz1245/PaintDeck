@@ -1233,19 +1233,33 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             let init = p.get("init_image").cloned().unwrap_or(Value::Null);
             let (ow, oh) = image_size(&inp(&init))?;
             let edit = if g.moss() { moss_edit_format(p)? } else { None };
-            let (w0, h0) = if s(p.get("size_mode"), "auto") == "auto" {
+            let size_mode = s(p.get("size_mode"), "auto");
+            let req_w = f(p.get("width"), 0.0);
+            let req_h = f(p.get("height"), 0.0);
+            let use_original = size_mode == "original"
+                || (size_mode != "auto" && (req_w <= 0.0 || req_h <= 0.0));
+            let (w0, h0) = if size_mode == "auto" {
                 // MOSS 照指令改圖：參考圖約 0.5MP（edit_pixels 可改）。參考圖的鍵值每層都存、正負各一份，
                 // 1MP 時約 4GB，8GB 顯卡會開始搬記憶體、一步一分鐘多（2026-10-30 實測 768×1344）；0.5MP 一步約 4 秒
                 let px = if edit.is_some() { or_f(p, "edit_pixels", 512.0 * 1024.0) } else { or_f(p, "pixels", if q { QWEN21_PIXELS } else { 1024.0 * 1536.0 }) };
                 fit_pixels(ow, oh, px, step)
+            } else if use_original {
+                (
+                    snap(ow as f64, step, 256),
+                    snap(oh as f64, step, 256),
+                )
             } else {
                 (
-                    snap(f(p.get("width"), 0.0), step, 256),
-                    snap(f(p.get("height"), 0.0), step, 256),
+                    snap(req_w, step, 256),
+                    snap(req_h, step, 256),
                 )
             };
             let li = g.add("LoadImage", json!({"image": init}));
-            let src = g.scale(&li, w0, h0, "center", "lanczos");
+            let src = if use_original && w0 == ow && h0 == oh {
+                li
+            } else {
+                g.scale(&li, w0, h0, "center", "lanczos")
+            };
             let cl = control_list(&mut g, p, w0, h0);
             let model = model_chain(&mut g, p, cl);
             // 照指令改圖從空白畫，參考圖只走條件：重繪固定 1
@@ -2762,5 +2776,86 @@ mod tests {
         assert_eq!(s2["inputs"]["return_with_leftover_noise"], "disable");
         assert_eq!(s1["inputs"]["noise_seed"], s2["inputs"]["noise_seed"]);
         assert_eq!(g.values().filter(|v| v["class_type"] == "LoraLoaderModelOnly").count(), 2);
+    }
+
+    #[test]
+    fn img2img_original_size_and_empty_fixed_fallback() {
+        let dir = std::env::temp_dir().join("paintdeck_test_img2img_orig");
+        let _ = std::fs::create_dir_all(&dir);
+        let exact_name = "orig_exact_1728x2304.png";
+        let odd_name = "orig_odd_1000x1500.png";
+        image::RgbImage::new(1728, 2304).save(dir.join(exact_name)).unwrap();
+        image::RgbImage::new(1000, 1500).save(dir.join(odd_name)).unwrap();
+
+        // 1. size_mode: "original" 且原圖已對齊 16 倍數 → 保持原尺寸、不插多餘 ImageScale，且超過 2.4MP 自動切 Tiled VAE
+        let (g1, info1) = build(
+            &json!({
+                "mode": "img2img",
+                "model": "anima-preview.safetensors",
+                "init_image": exact_name,
+                "size_mode": "original",
+                "prompt": "1girl",
+                "negative": "",
+                "steps": 20,
+                "cfg": 5,
+                "denoise": 0.4,
+                "seed": 7
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!((info1["width"].as_i64(), info1["height"].as_i64()), (Some(1728), Some(2304)));
+        assert_eq!(g1.values().filter(|v| v["class_type"] == "ImageScale").count(), 0);
+        assert_eq!(g1.values().filter(|v| v["class_type"] == "VAEEncodeTiled").count(), 1);
+        assert_eq!(g1.values().filter(|v| v["class_type"] == "VAEDecodeTiled").count(), 1);
+
+        // 2. size_mode: "original" 且原圖非 16 倍數 → 對齊到 16 倍數（round_ties_even：1000/16=62.5→62→992, 1500/16=93.75→94→1504）並走 ImageScale
+        let (g2, info2) = build(
+            &json!({
+                "mode": "img2img",
+                "model": "anima-preview.safetensors",
+                "init_image": odd_name,
+                "size_mode": "original",
+                "prompt": "1girl",
+                "negative": "",
+                "steps": 20,
+                "cfg": 5,
+                "denoise": 0.4,
+                "seed": 8
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!((info2["width"].as_i64(), info2["height"].as_i64()), (Some(992), Some(1504)));
+        let sc2: Vec<_> = g2.values().filter(|v| v["class_type"] == "ImageScale").collect();
+        assert_eq!(sc2.len(), 1);
+        assert_eq!((sc2[0]["inputs"]["width"].as_i64(), sc2[0]["inputs"]["height"].as_i64()), (Some(992), Some(1504)));
+
+        // 3. size_mode: "fixed" 但寬高未填／為 0 → 自動回退原圖尺寸（不再掉回 256×256）
+        let (g3, info3) = build(
+            &json!({
+                "mode": "img2img",
+                "model": "anima-preview.safetensors",
+                "init_image": exact_name,
+                "size_mode": "fixed",
+                "width": 0,
+                "height": null,
+                "prompt": "1girl",
+                "negative": "",
+                "steps": 20,
+                "cfg": 5,
+                "denoise": 0.4,
+                "seed": 9
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!((info3["width"].as_i64(), info3["height"].as_i64()), (Some(1728), Some(2304)));
+        assert_eq!(g3.values().filter(|v| v["class_type"] == "ImageScale").count(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

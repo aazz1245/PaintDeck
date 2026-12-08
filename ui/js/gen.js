@@ -52,7 +52,7 @@ export const SHEET_PRESETS = {
     + "看得到阴部的视角，外阴完整画出来：阴阜微微隆起，大阴唇闭合成一条清楚的缝，缝的两侧有柔和的阴影，颜色比周围皮肤略带粉红。",
   under: "把图1中角色的外衣全部脱掉，只留下胸罩和内裤，内衣的颜色和款式跟原本服装协调；原本被衣服盖住的地方画成皮肤，肤色和光影跟露出的皮肤一致。",
 };
-const SIZE_AUTO_TEXT ={ img2img: "依原圖比例自動決定（約 150 萬像素）", multiref: "跟第 1 張參考圖（底圖）一樣比例（約 100 萬像素）" };
+const SIZE_AUTO_TEXT ={ img2img: "依原圖比例自動縮放（約 150 萬像素）", multiref: "跟第 1 張參考圖（底圖）一樣比例（約 100 萬像素）" };
 const MODE_HINT_Q = {
   img2img: "1.0＝把輸入圖當參考、整張重畫（轉真人用這個）；0.6～0.9 從原圖像素出發，保留更多原樣",
   inpaint: "遮罩區重畫：約 0.8～1.0",
@@ -215,8 +215,26 @@ export function init() {
 
   // 尺寸
   const chips = F("sizeChips");
-  for (const [label, w, h] of SIZES) chips.append(el("button", { class: "chip", "data-w": w, "data-h": h, onclick: () => { F("width").value = w; F("height").value = h; syncSize(); save(); } }, label));
+  for (const [label, w, h] of SIZES) chips.append(el("button", { class: "chip", "data-w": w, "data-h": h, onclick: () => {
+    if (S.mode === "img2img" && !F("autoSize").checked && +F("width").value === w && +F("height").value === h) {
+      F("width").value = "";
+      F("height").value = "";
+    } else {
+      if (S.mode === "img2img" && F("autoSize").checked) F("autoSize").checked = false;
+      F("width").value = w;
+      F("height").value = h;
+    }
+    syncSize();
+    save();
+  } }, label));
   F("swapWH").onclick = () => { [F("width").value, F("height").value] = [F("height").value, F("width").value]; syncSize(); save(); };
+  if (F("clearSize")) F("clearSize").onclick = () => {
+    F("width").value = "";
+    F("height").value = "";
+    if (F("autoSize")) F("autoSize").checked = false;
+    syncSize();
+    save();
+  };
   F("khSizes")?.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-w][data-h]");
     if (!b) return;
@@ -377,7 +395,12 @@ export function init() {
   pe.init({
     prompt: F("prompt"), getFullPrompt: () => getRawPrompt(), save: () => save(), family: () => fam(), mode: () => S.mode, model: () => F("model").value,
     images: () => (S.mode === "multiref" ? refs.get().map((r) => r.name) : S.init && S.mode !== "txt2img" ? [S.init.name] : []),
-    size: () => [+F("width").value, +F("height").value],
+    size: () => {
+      const w = +F("width").value, h = +F("height").value;
+      return S.mode === "img2img" && (!(w > 0 && h > 0) || F("autoSize").checked) && S.init?.width && S.init?.height
+        ? [S.init.width, S.init.height]
+        : [w, h];
+    },
     canSize: () => !(S.mode === "inpaint" || S.mode === "upscale"),
     setSize: (w, h) => {
       if ((S.mode === "img2img" || S.mode === "multiref") && F("autoSize").checked) F("autoSize").checked = false;
@@ -896,7 +919,7 @@ function modelDefaults() {
     F("cfg").value = isTurboModel() ? KREA2_DEFAULTS.cfg : 4;
     pick("sampler", KREA2_DEFAULTS.sampler);
     pick("scheduler", KREA2_DEFAULTS.scheduler);
-    if (F("width") && F("height")) {
+    if (F("width") && F("height") && S.mode !== "img2img") {
       F("width").value = KREA2_DEFAULTS.width;
       F("height").value = KREA2_DEFAULTS.height;
       syncSize();
@@ -1067,11 +1090,12 @@ function layCount() {
   F("layCount").hidden = !n;
   F("layCount").textContent = String(n).padStart(2, "0");
 }
-// 畫布比例：圖生圖自動尺寸跟輸入圖，其他照寬高
+// 畫布比例：圖生圖自動／原圖尺寸跟輸入圖，其他照寬高
 function layAspect() {
   if (!lay) return;
-  const auto = S.mode === "img2img" && F("autoSize").checked && S.init?.width;
-  lay.setAspect(auto ? S.init.width : +F("width").value, auto ? S.init.height : +F("height").value);
+  const w = +F("width").value, h = +F("height").value;
+  const useInit = S.mode === "img2img" && S.init?.width && (F("autoSize").checked || !(w > 0 && h > 0));
+  lay.setAspect(useInit ? S.init.width : w, useInit ? S.init.height : h);
 }
 
 // LLLite 只有 Anima 有：Qwen 2.1、MOSS-Image 的構圖控制、LLLite 重繪都不適用
@@ -1161,6 +1185,9 @@ export function initModeDefaults(mode) {
     else F("denoise").value = 0.75;
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
   } else if (mode === "img2img") {
+    if (F("autoSize")) F("autoSize").checked = false;
+    if (F("width")) F("width").value = "";
+    if (F("height")) F("height").value = "";
     if (fam() === "qwen21") F("denoise").value = 1;
     else if (!(num("denoise") < 1)) F("denoise").value = 0.6;
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
@@ -1316,12 +1343,34 @@ function opPreview() {
 }
 
 function syncSize() {
-  const auto = (S.mode === "img2img" || S.mode === "multiref") && F("autoSize").checked;
+  const isI2i = S.mode === "img2img";
+  const auto = (isI2i || S.mode === "multiref") && F("autoSize").checked;
   F("sizeInputs").hidden = auto;
   F("sizeChips").hidden = auto;
-  const w = +F("width").value, h = +F("height").value;
-  $$("#sizeChips .chip").forEach((c) => c.classList.toggle("on", +c.dataset.w === w && +c.dataset.h === h));
-  F("sizeInfo").textContent = auto ? (S.mode === "multiref" ? "跟底圖一樣" : "依輸入圖比例") : `${((w * h) / 1e6).toFixed(2)} MP`;
+  const wStr = String(F("width").value ?? "").trim(), hStr = String(F("height").value ?? "").trim();
+  const w = +wStr, h = +hStr;
+  const hasManual = w > 0 && h > 0;
+  F("width").placeholder = isI2i ? (S.init?.width ? String(S.init.width) : "原圖寬") : "";
+  F("height").placeholder = isI2i ? (S.init?.height ? String(S.init.height) : "原圖高") : "";
+  if (F("clearSize")) F("clearSize").hidden = !(isI2i && !auto && (wStr !== "" || hStr !== ""));
+  $$("#sizeChips .chip").forEach((c) => c.classList.toggle("on", hasManual && +c.dataset.w === w && +c.dataset.h === h));
+  if (auto) {
+    F("sizeInfo").textContent = S.mode === "multiref" ? "跟底圖一樣" : "依輸入圖比例縮放";
+  } else if (isI2i && !hasManual) {
+    if (S.init?.width && S.init?.height) {
+      const step = fam() === "qwen21" ? 32 : 16;
+      const roundEven = (x) => { const f = Math.floor(x), d = x - f; return d === 0.5 ? (f % 2 === 0 ? f : f + 1) : Math.round(x); };
+      const snap = (v) => Math.max(256, roundEven(v / step) * step);
+      const sw = snap(S.init.width), sh = snap(S.init.height);
+      const align = sw !== S.init.width || sh !== S.init.height ? ` → ${sw}×${sh}` : "";
+      const partial = wStr !== "" || hStr !== "" ? "（未填完整，用原圖）" : "";
+      F("sizeInfo").textContent = `原圖 ${S.init.width}×${S.init.height}${align}${partial}`;
+    } else {
+      F("sizeInfo").textContent = "跟原圖一樣（可選）";
+    }
+  } else {
+    F("sizeInfo").textContent = `${((w * h) / 1e6).toFixed(2)} MP`;
+  }
   layAspect();
 }
 
@@ -1348,6 +1397,7 @@ function showInit() {
     F("initInfo").textContent = "";
   }
   F("initParams").hidden = !S.init?.params;
+  syncSize();
   layAspect();
   opPreview();
 }
@@ -1839,7 +1889,22 @@ export function collectParams() {
     p.refs = refs.get().map((r) => ({ image: r.name, role: r.role, width: r.width, height: r.height }));
     p.size_mode = F("autoSize").checked ? "auto" : "fixed"; p.pixels = 1024 * 1024; p.ref_pixels = +F("refPixels").value;
   }
-  if (S.mode === "img2img") { p.denoise = num("denoise"); p.size_mode = F("autoSize").checked ? "auto" : "fixed"; p.pixels = fam() === "anima" ? 1024 * 1536 : 1024 * 1024; }
+  if (S.mode === "img2img") {
+    p.denoise = num("denoise");
+    p.pixels = fam() === "anima" ? 1024 * 1536 : 1024 * 1024;
+    const w = +F("width").value, h = +F("height").value;
+    if (F("autoSize").checked) {
+      p.size_mode = "auto";
+    } else if (w > 0 && h > 0) {
+      p.size_mode = "fixed";
+      p.width = w;
+      p.height = h;
+    } else {
+      p.size_mode = "original";
+      delete p.width;
+      delete p.height;
+    }
+  }
   if (S.mode === "inpaint") {
     p.denoise = num("denoise"); p.mask = S.mask?.name;
     p.inpaint = { method: F("ipMethod").value, area: F("ipArea").value, grow: +F("ipGrow").value, blur: +F("ipBlur").value, padding: +F("ipPad").value };
@@ -2016,6 +2081,19 @@ function restore() {
     mf[activeMode] = { ...d, ...saved };
     store.set("modeForms", mf);
   }
+  // 一次性溫和遷移：舊版圖生圖預設 autoSize=true（強行縮到 1.5MP），新版改為預設不選尺寸、按原圖尺寸
+  if (!store.get("img2imgOrigSizeMigrated", false)) {
+    store.set("img2imgOrigSizeMigrated", true);
+    if (mf.img2img && mf.img2img.autoSize === true) {
+      mf.img2img = { ...mf.img2img, autoSize: false, width: "", height: "" };
+      store.set("modeForms", mf);
+    }
+    if (saved.mode === "img2img" && saved.autoSize === true) {
+      saved.autoSize = false;
+      saved.width = "";
+      saved.height = "";
+    }
+  }
   const modeData = mf[activeMode] || saved;
   applyForm({ ...d, ...modeData, mode: activeMode });
 }
@@ -2043,7 +2121,19 @@ export function applyParams(p, withMode = true) {
   set("promptSuffix", p.promptSuffix || "");
   set("negative", p.negative); set("steps", p.steps); set("cfg", p.cfg);
   set("sampler", p.sampler); set("scheduler", p.scheduler); set("seed", p.seed);
-  if (p.width && p.height && p.mode !== "upscale") { set("width", p.width); set("height", p.height); }
+  if (targetMode === "img2img") {
+    if (p.size_mode === "original") {
+      if (F("autoSize")) F("autoSize").checked = false;
+      set("width", ""); set("height", "");
+    } else if (p.size_mode === "auto") {
+      if (F("autoSize")) F("autoSize").checked = true;
+    } else if (p.width && p.height) {
+      if (F("autoSize")) F("autoSize").checked = false;
+      set("width", p.width); set("height", p.height);
+    }
+  } else if (p.width && p.height && p.mode !== "upscale") {
+    set("width", p.width); set("height", p.height);
+  }
   const modelMissing = p.model && ![...F("model").options].some((o) => o.value === p.model);
   if (p.model && !modelMissing) F("model").value = p.model;
   // 工作流組做的圖：「工作流參數」面板改過的值也帶回來
@@ -2086,7 +2176,7 @@ export function applyParams(p, withMode = true) {
   }
   lay.set(p.layout || []); layCount();  // 重用參數＝重現那張圖：沒有框的圖會把框清掉
   if (p.layout?.length) F("layBox").open = true;
-  renderLoras(); modelHint();
+  renderLoras(); modelHint(); syncSize();
   for (const o of $$("#page-gen output, #page-taglib output")) { const inp = o.closest("div, section")?.querySelector("input[type=range]"); if (inp) o.textContent = inp.value; }
   if (p.mode === "multiref" && p.refs) refs.set(p.refs.map((r) => ({ name: r.image, width: r.width, height: r.height, role: r.role || "person" })));
   // 文生圖、ComfyUI 匯入的、沒標模式的 → 文生圖；其餘（圖生圖、局部重繪、放大、一鍵脫衣、四視圖、多圖參考）照原模式還原（輸入圖要自己再放一次）
@@ -2135,7 +2225,11 @@ function paramsToForm(p) {
   put("promptSuffix", p.promptSuffix);
   put("negative", p.negative); put("steps", p.steps); put("cfg", p.cfg);
   put("sampler", p.sampler); put("scheduler", p.scheduler); put("model", p.model);
-  if (p.width && p.height && p.mode !== "upscale") { f.width = p.width; f.height = p.height; }
+  if (p.mode === "img2img") {
+    if (p.size_mode === "original") { f.autoSize = false; f.width = ""; f.height = ""; }
+    else if (p.size_mode === "auto") { f.autoSize = true; }
+    else if (p.width && p.height) { f.autoSize = false; f.width = p.width; f.height = p.height; }
+  } else if (p.width && p.height && p.mode !== "upscale") { f.width = p.width; f.height = p.height; }
   f.turboLora = p.turbo_lora === true ? defTurbo() : (p.turbo_lora || "");
   if (p.hires) { f.hiresOn = !!p.hires.enabled; put("hiresScale", p.hires.scale); put("hiresDenoise", p.hires.denoise); }
   if (p.mode === "img2img" && p.denoise != null) f.denoise = p.denoise;

@@ -341,9 +341,9 @@
         <button class="chip" type="button" data-w="2688" data-h="1536">寬 2688×1536 (2K)</button>
       </div>
       <div class="row gap" id="sizeInputs">
-        <input type="number" id="width" step="16" min="256" max="2048" aria-label="寬"><button class="icon" id="swapWH" type="button" title="交換寬高" aria-label="交換寬高">⇄</button><input type="number" id="height" step="16" min="256" max="2048" aria-label="高">
+        <input type="number" id="width" step="16" min="256" max="4096" aria-label="寬"><button class="icon" id="swapWH" type="button" title="交換寬高" aria-label="交換寬高">⇄</button><input type="number" id="height" step="16" min="256" max="4096" aria-label="高"><button class="icon" id="clearSize" type="button" hidden title="清空尺寸，改用原圖尺寸" aria-label="清空尺寸，改用原圖尺寸">↺</button>
       </div>
-      <label class="check" id="autoSizeRow" hidden><input type="checkbox" id="autoSize" checked> 依原圖比例自動決定（約 150 萬像素）</label>
+      <label class="check" id="autoSizeRow" hidden><input type="checkbox" id="autoSize" checked> 依原圖比例自動縮放（約 150 萬像素）</label>
     </section>
 
     <section class="group" id="denoiseBox" hidden>
