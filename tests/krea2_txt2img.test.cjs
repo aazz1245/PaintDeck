@@ -16,8 +16,9 @@ test("ui/js/gen.js applies Krea 2 Turbo defaults for krea2_turbo_fp8_scaled", ()
   assert.equal(/turbo/i.test("krea2_turbo_fp8_scaled.safetensors"), true);
   assert.match(genJs, /const KREA2_DEFAULTS = \{/);
   assert.match(genJs, /width:\s*1024,\s*\r?\n\s*height:\s*1536/);
-  assert.match(genJs, /wlop_c1-st4000\.safetensors",\s*strength:\s*0\.4/);
-  assert.match(genJs, /si_\(wooupp\)_000001000\.safetensors",\s*strength:\s*0\.6/);
+  assert.match(genJs, /krea2_auroraNostalgia\(极光旧梦\)-AURORAL-1\.1\.safetensors",\s*strength:\s*1/);
+  assert.doesNotMatch(genJs, /wlop_c1-st4000\.safetensors/);
+  assert.doesNotMatch(genJs, /si_\(wooupp\)_000001000\.safetensors/);
   assert.match(genJs, /applyKrea2DefaultLoras\(\);/);
   assert.match(genJs, /fam\(\) === "custom" \|\| fam\(\) === "krea2" \? ""/);
 });

@@ -846,11 +846,7 @@ const KREA2_DEFAULTS = {
   sampler: "euler",
   scheduler: "simple",
   loras: [
-    { name: "krea2\\wlop_c1-st4000.safetensors", strength: 0.4 },
-    { name: "krea2\\light_c1-st2000.safetensors", strength: 0.4 },
-    { name: "krea2\\Krea2Rella_c1-st8000.safetensors", strength: 0.4 },
-    { name: "krea2\\KREA_MIDJ_1.safetensors", strength: 0.5 },
-    { name: "krea2\\si_(wooupp)_000001000.safetensors", strength: 0.6 },
+    { name: "krea2\\krea2_auroraNostalgia(极光旧梦)-AURORAL-1.1.safetensors", strength: 1 },
   ],
 };
 const normLoraKey = (n) => String(n || "").replace(/\\/g, "/").toLowerCase();
@@ -862,7 +858,8 @@ function applyKrea2DefaultLoras() {
   if (hasKrea2) return;
   let changed = false;
   for (const d of KREA2_DEFAULTS.loras) {
-    const found = avail.find((x) => normLoraKey(x.name) === normLoraKey(d.name));
+    const found = avail.find((x) => normLoraKey(x.name) === normLoraKey(d.name))
+      || avail.find((x) => x.family === "krea2" && /auroranostalgia|极光旧梦|極光舊夢/i.test(x.name));
     if (!found) continue;
     if (S.loras.some((x) => normLoraKey(x.name) === normLoraKey(found.name))) continue;
     const info = loras.getLoraInfo?.(found.name);
@@ -893,7 +890,7 @@ function modelDefaults() {
   }
   if (fam() === "moss") { F("steps").value = fastOn() ? MOSS_FAST.steps : MOSS_FAST.normal; F("cfg").value = 5; pick("sampler", "euler"); pick("scheduler", "sgm_uniform"); }
   else if (fam() === "qwen21") { F("steps").value = isOfficialTurbo() ? 8 : isTurboModel() ? 6 : 25; F("cfg").value = isOfficialTurbo() || isTurboModel() ? 1 : 3; }
-  // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設 6 顆 Krea 2 LoRA 組合
+  // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設極光舊夢 LoRA
   else if (fam() === "krea2") {
     F("steps").value = isTurboModel() ? KREA2_DEFAULTS.steps : 30;
     F("cfg").value = isTurboModel() ? KREA2_DEFAULTS.cfg : 4;
@@ -1157,6 +1154,7 @@ export function initModeDefaults(mode) {
     pick("sampler", "euler");
     pick("scheduler", "simple");
     if (app.state?.models) fillKrea2HybridModels(app.state.models);
+    applyKrea2DefaultLoras();
   } else if (mode === "inpaint") {
     if (fam() === "qwen21") F("denoise").value = 0.9;
     else if (fam() === "anima" && F("ipMethod")?.value === "lllite") F("denoise").value = 1;
