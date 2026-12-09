@@ -342,7 +342,7 @@ export function init() {
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
-  for (const id of ["upModelOn", "upSamOn", "upSamFace", "upSamHand", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
+  for (const id of ["upModelOn", "upSamOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -1196,8 +1196,6 @@ export function initModeDefaults(mode) {
     if (F("upModelOn")) F("upModelOn").checked = true;
     if (F("upScale")) F("upScale").value = "2";
     if (F("upSamOn")) F("upSamOn").checked = false;
-    if (F("upSamFace")) F("upSamFace").checked = true;
-    if (F("upSamHand")) F("upSamHand").checked = false;
     if (F("upSamDenoise")) F("upSamDenoise").value = "0.4";
     if (F("upSamDenoiseOut")) F("upSamDenoiseOut").textContent = "0.4";
     if (F("upNvOn")) F("upNvOn").checked = false;
@@ -1982,7 +1980,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamFace", "upSamHand", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
@@ -2069,7 +2067,7 @@ function restore() {
     prompt: "1girl, solo, ",
     promptSuffix: "",
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
-    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upSamFace: true, upSamHand: false, upDenoise: 0.3,
+    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4, batchLines: false,
@@ -2350,11 +2348,7 @@ async function generate() {
     const modelOn = F("upModelOn") ? F("upModelOn").checked : true;
     const samOn = !!F("upSamOn")?.checked;
     const nvOn = !!F("upNvOn")?.checked;
-    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修復」或「N 卡放大」其中一項", "err");
-    const samFace = F("upSamFace") ? F("upSamFace").checked : true;
-    const samHand = !!F("upSamHand")?.checked;
-    if (samOn && !samFace && !samHand) return toast("SAM 修復請至少勾選「修臉」或「修手」其中一項", "err");
-    const samWhat = samFace && samHand ? "both" : samHand ? "hand" : "face";
+    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修臉」或「N 卡放大」其中一項", "err");
     const samDenoise = +(F("upSamDenoise")?.value || 0.4);
     const nvCfg = nvOn ? {
       nv_scale: +(F("upNvScale")?.value || 2),
@@ -2366,7 +2360,7 @@ async function generate() {
       nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
     } : null;
     if (!modelOn && samOn) {
-      await play.detailFromInput(S.init, samWhat, samDenoise, nvCfg);
+      await play.detailFromInput(S.init, "face", samDenoise, nvCfg);
       return;
     }
     const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: samOn ? false : nvOn } };
@@ -2380,7 +2374,6 @@ async function generate() {
         S.pending.set(j.job, {
           seed: j.seed,
           autoDetail: samOn,
-          detailWhat: samWhat,
           detailDenoise: samDenoise,
           sourceParams: S.init?.params || null,
           nextNv: samOn ? nvCfg : null,

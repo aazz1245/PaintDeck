@@ -394,13 +394,9 @@
         <div><span class="sub">放大模型</span><select id="upModel"></select></div>
         <div><span class="sub">倍率</span><select id="upScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
       </div>
-      <label class="check"><input type="checkbox" id="upSamOn"> <b>2. SAM 修復</b><small class="muted">（SAM3 偵測臉部／手部重畫）</small></label>
+      <label class="check"><input type="checkbox" id="upSamOn"> <b>2. SAM 修臉</b><small class="muted">（SAM3 偵測臉部重畫）</small></label>
       <div id="upSamRow" hidden>
-        <div class="row gap">
-          <label class="check"><input type="checkbox" id="upSamFace" checked> 修臉</label>
-          <label class="check"><input type="checkbox" id="upSamHand"> 修手</label>
-        </div>
-        <div><span class="fader-row"><span class="name">修復重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修復重繪幅度"></div>
+        <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修臉重繪幅度"></div>
       </div>
       <label class="check"><input type="checkbox" id="upNvOn"> <b>3. N 卡放大</b><small class="muted">（RTX VSR Pro + DLSS5 風格）</small></label>
       <div id="upNvRow" hidden>
