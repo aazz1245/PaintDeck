@@ -342,7 +342,7 @@ export function init() {
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
-  for (const id of ["upModelOn", "upSamOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
+  for (const id of ["upModelOn", "upSamOn", "upSamFace", "upSamHand", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -366,7 +366,7 @@ export function init() {
   const setInitFile = async (f) => { try { setInit(await uploadFile(f)); } catch (e) { toast(e.message, "err"); } };
   makeDrop(F("initDrop"), setInitFile);
   F("initPick").onclick = async () => { const f = await pickFile(); if (f) setInitFile(f); };
-  F("initFromGallery").onclick = () => pickFromGallery(async (rec) => setInit(await api("/api/to_input", { json: { id: rec.id } })));
+  F("initFromGallery").onclick = () => pickFromGallery(async (rec) => setInit(await toInputWithParams(rec)));
   F("maskEdit").onclick = () => S.init && mask.open(S.init, (m) => { S.mask = m; showInit(); });
   F("initTagger").onclick = () => S.init && tagger.open({ name: S.init.name }, applyTags, fam(), triggerWords);
   F("initParams").onclick = () => S.init?.params && applyParams(S.init.params, false);
@@ -1196,6 +1196,8 @@ export function initModeDefaults(mode) {
     if (F("upModelOn")) F("upModelOn").checked = true;
     if (F("upScale")) F("upScale").value = "2";
     if (F("upSamOn")) F("upSamOn").checked = false;
+    if (F("upSamFace")) F("upSamFace").checked = true;
+    if (F("upSamHand")) F("upSamHand").checked = false;
     if (F("upSamDenoise")) F("upSamDenoise").value = "0.4";
     if (F("upSamDenoiseOut")) F("upSamDenoiseOut").textContent = "0.4";
     if (F("upNvOn")) F("upNvOn").checked = false;
@@ -1980,7 +1982,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamFace", "upSamHand", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
@@ -2067,7 +2069,7 @@ function restore() {
     prompt: "1girl, solo, ",
     promptSuffix: "",
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
-    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
+    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upSamFace: true, upSamHand: false, upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4, batchLines: false,
@@ -2348,7 +2350,11 @@ async function generate() {
     const modelOn = F("upModelOn") ? F("upModelOn").checked : true;
     const samOn = !!F("upSamOn")?.checked;
     const nvOn = !!F("upNvOn")?.checked;
-    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修臉」或「N 卡放大」其中一項", "err");
+    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修復」或「N 卡放大」其中一項", "err");
+    const samFace = F("upSamFace") ? F("upSamFace").checked : true;
+    const samHand = !!F("upSamHand")?.checked;
+    if (samOn && !samFace && !samHand) return toast("SAM 修復請至少勾選「修臉」或「修手」其中一項", "err");
+    const samWhat = samFace && samHand ? "both" : samHand ? "hand" : "face";
     const samDenoise = +(F("upSamDenoise")?.value || 0.4);
     const nvCfg = nvOn ? {
       nv_scale: +(F("upNvScale")?.value || 2),
@@ -2360,7 +2366,7 @@ async function generate() {
       nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
     } : null;
     if (!modelOn && samOn) {
-      await play.detailFromInput(S.init, "face", samDenoise, nvCfg);
+      await play.detailFromInput(S.init, samWhat, samDenoise, nvCfg);
       return;
     }
     const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: samOn ? false : nvOn } };
@@ -2374,7 +2380,9 @@ async function generate() {
         S.pending.set(j.job, {
           seed: j.seed,
           autoDetail: samOn,
+          detailWhat: samWhat,
           detailDenoise: samDenoise,
+          sourceParams: S.init?.params || null,
           nextNv: samOn ? nvCfg : null,
           mode: "upscale",
         });
@@ -2735,6 +2743,19 @@ const stripSeen = new Set();
 
 // ---------------------------------------------------------------- 圖片動作（預覽區與圖庫共用）
 // r＝{name, width, height}（ComfyUI input 裡的檔名）：切到生成頁、換模式、放進輸入圖；局部重繪直接打開遮罩畫布
+async function toInputWithParams(rec) {
+  const r = await api("/api/to_input", { json: { id: rec.id } });
+  if (!r.params && rec?.id != null) {
+    try {
+      const full = await api(`/api/image/${rec.id}`);
+      if (full?.params && typeof full.params === "object") {
+        r.params = { ...full.params, family: full.params.family || full.family || rec.family };
+      }
+    } catch { /* ignore */ }
+  }
+  return r;
+}
+
 export function useInput(act, r) {
   app.showPage("gen");
   setMode(act);
@@ -2749,7 +2770,7 @@ export async function imageAction(act, rec, btn, quiet = false) {
       app.showPage("gen");
       applyParams(full.params);
     } else if (act === "img2img" || act === "inpaint" || act === "outpaint" || act === "upscale" || act === "strip" || act === "sheet") {
-      useInput(act, await api("/api/to_input", { json: { id: rec.id } }));
+      useInput(act, await toInputWithParams(rec));
     } else if (act === "charsheet") {
       (await import("./charsheet.js")).open({ gallery: rec });
     } else if (act === "play") {

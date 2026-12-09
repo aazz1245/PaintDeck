@@ -10,6 +10,89 @@ import { app } from "./state.js";
 const QWEN_EDIT = "qwen_image_2.1_turbo_int8_convrot.safetensors";
 const famOf = (m) => app.state?.models?.unet_family?.[m] || "anima";
 const curModel = () => $("#model")?.value || app.state?.models?.unets?.[0] || "";
+const SAM_DEFAULT_MODELS = {
+  anima: {
+    exact: "anima_basev10.safetensors",
+    pattern: /anima[_-]?basev10/i,
+    sampler: { steps: 30, cfg: 5, sampler: "euler_ancestral", scheduler: "normal", turbo_lora: false },
+  },
+  moss: {
+    exact: "oneobsession_moss_base_v1-int8.safetensors",
+    pattern: /oneobsession.*moss.*base/i,
+    sampler: { steps: 30, cfg: 5, sampler: "euler", scheduler: "sgm_uniform", turbo_lora: false },
+  },
+  krea2: {
+    exact: "krea2_anime_tuned_turbo_fp8_scaled.safetensors",
+    pattern: /krea2[_-]?anime[_-]?tuned[_-]?turbo[_-]?fp8[_-]?scaled/i,
+    sampler: { steps: 8, cfg: 1, sampler: "euler", scheduler: "simple", negative: "", turbo_lora: false },
+  },
+};
+
+const baseFileName = (name) => String(name || "").split(/[\\/]/).pop().toLowerCase();
+
+export function detectDetailFamily(params, fallbackFamily = "anima", models = app.state?.models) {
+  if (params?.mode === "krea2_hybrid") return "krea2";
+  const explicit = String(params?.family || "").trim().toLowerCase();
+  if (explicit && explicit !== "custom" && explicit !== "other") return explicit;
+  const rawModel = String(params?.model || "").trim();
+  if (rawModel && !rawModel.startsWith("wf:") && rawModel !== "X/Y 對照表") {
+    const fams = models?.unet_family || {};
+    const direct = fams[rawModel];
+    if (direct && direct !== "other") return direct;
+    const targetBase = baseFileName(rawModel);
+    for (const [k, v] of Object.entries(fams)) {
+      if (baseFileName(k) === targetBase && v && v !== "other") return v;
+    }
+    if (/krea2/i.test(targetBase)) return "krea2";
+    if (/moss/i.test(targetBase)) return "moss";
+    if (/qwen/i.test(targetBase)) return "qwen21";
+    if (/anima/i.test(targetBase)) return "anima";
+  }
+  const fb = String(fallbackFamily || "").trim().toLowerCase();
+  return fb && fb !== "custom" && fb !== "other" ? fb : "anima";
+}
+
+export function resolveSamDefaultModel(family, fallbackModel = "", models = app.state?.models) {
+  const unets = models?.unets || [];
+  const fams = models?.unet_family || {};
+  const spec = SAM_DEFAULT_MODELS[family];
+  if (spec && unets.length) {
+    const exact = unets.find((u) => baseFileName(u) === spec.exact);
+    if (exact) return exact;
+    const matched = unets.find((u) => spec.pattern.test(baseFileName(u)));
+    if (matched) return matched;
+    const sameFam = unets.find((u) => fams[u] === family);
+    if (sameFam) return sameFam;
+  }
+  return pickModel(fallbackModel, curModel());
+}
+
+export function prepareDetailParams(rawParams, fallbackFamily = "anima", models = app.state?.models) {
+  const p = { ...(rawParams || {}) };
+  delete p.krea2_hybrid;
+  const family = detectDetailFamily(p, fallbackFamily, models);
+  const model = resolveSamDefaultModel(family, p.model, models);
+  p.model = model;
+  p.family = family;
+  const spec = SAM_DEFAULT_MODELS[family];
+  if (spec) {
+    Object.assign(p, spec.sampler);
+  }
+  if (Array.isArray(p.loras)) {
+    const loraMap = new Map((models?.loras || []).map((l) => [l.name, l.family]));
+    const isBase = family === "anima" || family === "moss";
+    p.loras = p.loras.filter((l) => {
+      const name = String(l?.name || "");
+      if (!name) return false;
+      const lf = loraMap.get(name);
+      if (lf && lf !== family) return false;
+      if (isBase && /(^|[_\-.\s])(turbo|fast)([_\-.\s]|$)/i.test(baseFileName(name))) return false;
+      return true;
+    });
+  }
+  return p;
+}
+
 function pickModel(cand, fallback) {
   const m = String(cand || "").trim();
   if (m && !m.startsWith("wf:") && m !== "X/Y 對照表") return m;
@@ -132,10 +215,15 @@ async function runNvUpscale(rec, nv) {
   }
 }
 
-export async function detail(rec, what = "face", quiet = false, customDenoise = null, nextNv = null) {
+export async function detail(rec, what = "face", quiet = false, customDenoise = null, nextNv = null, sourceParams = null) {
   try {
-    const p = await fullParams(rec);
-    if (["rembg", "xy", "video"].includes(p.mode)) return toast("這張圖不能修細節", "err");
+    const recParams = await fullParams(rec);
+    if (["rembg", "xy", "video"].includes(recParams.mode)) return toast("這張圖不能修細節", "err");
+    const base = gen.baseParams();
+    const raw = recParams.mode === "upscale" && sourceParams && typeof sourceParams === "object"
+      ? { ...base, ...sourceParams }
+      : recParams;
+    const p = prepareDetailParams(raw, base.family);
     const r = await toInput(rec);
     p.init_image = r.name;
     if (!quiet) toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
@@ -145,7 +233,7 @@ export async function detail(rec, what = "face", quiet = false, customDenoise = 
     gen.renderStrip();
     toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）${nextNv ? "，完成後自動接 N 卡放大" : ""}`, "ok");
   } catch (e) {
-    toast((quiet ? "自動修臉：" : "") + e.message, quiet ? "" : "err");
+    toast((quiet ? "自動修復：" : "") + e.message, quiet ? "" : "err");
     if (nextNv) await runNvUpscale(rec, nextNv);
   }
 }
@@ -153,8 +241,9 @@ export async function detail(rec, what = "face", quiet = false, customDenoise = 
 export async function detailFromInput(initObj, what = "face", customDenoise = null, nextNv = null) {
   try {
     const base = gen.baseParams();
-    const p = { ...base, ...(initObj?.params || {}), init_image: initObj.name };
-    p.model = pickModel(initObj?.params?.model, base.model);
+    const raw = { ...base, ...(initObj?.params || {}), init_image: initObj.name };
+    const p = prepareDetailParams(raw, base.family);
+    p.init_image = initObj.name;
     toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
     const denoise = customDenoise != null ? customDenoise : +($("#upSamDenoise")?.value || $("#detailDenoise")?.value || 0.4);
     const res = await api("/api/detail", { json: { params: p, what, denoise } });
@@ -162,7 +251,7 @@ export async function detailFromInput(initObj, what = "face", customDenoise = nu
     gen.renderStrip();
     toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）${nextNv ? "，完成後自動接 N 卡放大" : ""}`, "ok");
   } catch (e) {
-    toast("SAM 修臉：" + e.message, "err");
+    toast("SAM 修復：" + e.message, "err");
     if (nextNv) {
       try { await runNvUpscaleFromName(initObj.name, nextNv); } catch (err) { toast("N 卡放大失敗：" + err.message, "err"); }
     }
@@ -497,7 +586,8 @@ export function onImage(job, rec) {
     const shouldDetail = pInfo?.autoDetail !== undefined ? pInfo.autoDetail : $("#autoDetail")?.checked;
     if (shouldDetail && !["rembg", "xy", "video", "detail"].includes(rec?.mode)) {
       const denoise = pInfo?.detailDenoise != null ? pInfo.detailDenoise : +($("#detailDenoise")?.value || 0.4);
-      detail(rec, "face", true, denoise, pInfo?.nextNv || null);
+      const what = pInfo?.detailWhat || "face";
+      detail(rec, what, true, denoise, pInfo?.nextNv || null, pInfo?.sourceParams || null);
     } else if (pInfo?.nextNv && rec?.mode === "detail") {
       runNvUpscale(rec, pInfo.nextNv);
     }

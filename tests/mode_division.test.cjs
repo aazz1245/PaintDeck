@@ -34,7 +34,7 @@ test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（
   assert.match(genJs, /setDockVisible\("lora", showAiStack\);/);
   assert.match(genJs, /setDockVisible\("sampler", showAiStack\);/);
   assert.match(genJs, /if \(!modelOn && !samOn && !nvOn\) return toast/);
-  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise, nvCfg\)/);
+  assert.match(genJs, /await play\.detailFromInput\(S\.init, samWhat, samDenoise, nvCfg\)/);
   assert.match(genJs, /nextNv: samOn \? nvCfg : null/);
   assert.match(html, /<details class="fold sw" id="detailBox" hidden>/);
   assert.match(genJs, /if \(F\("detailBox"\)\) F\("detailBox"\)\.hidden = true;/);
