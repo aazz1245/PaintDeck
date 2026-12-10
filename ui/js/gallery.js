@@ -86,6 +86,7 @@ export function init() {
   };
   F("lbImg")?.addEventListener("contextmenu", handleLbContextMenu);
   F("lbVid")?.addEventListener("contextmenu", handleLbContextMenu);
+  initLightboxZoom();
 
   restoreFilters();
   initCompare();
@@ -429,6 +430,7 @@ function onKey(e) {
     if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
     else if (e.key === "Escape") closeModal("#lightbox");
+    else if (e.key === "0" && !e.ctrlKey && !e.altKey) resetLbZoom();
     else if (k === "f" && view !== "trash") lbAct("fav");
     else if (k === "c" && !e.ctrlKey) lbAct("copy");
     else if (k === "r" && view !== "trash") lbAct("reuse");
@@ -446,8 +448,130 @@ function onKey(e) {
   else if (e.key === "Delete" && sel.size) batch(view === "trash" ? "purge" : "trash");
 }
 
+// ---------------------------------------------------------------- 燈箱縮放與拖曳
+const LB_ZOOM_MIN = 1;
+const LB_ZOOM_MAX = 8;
+const LB_ZOOM_STEP = 1.18;
+let lbZoom = { scale: 1, tx: 0, ty: 0 };
+
+export function clampLightboxPan(tx, ty, scale, imgW, imgH, boxW, boxH) {
+  if (scale <= 1 || !(imgW > 0) || !(imgH > 0) || !(boxW > 0) || !(boxH > 0)) return { tx: 0, ty: 0 };
+  const maxX = Math.max(0, (imgW * scale - boxW) / 2);
+  const maxY = Math.max(0, (imgH * scale - boxH) / 2);
+  return {
+    tx: Math.max(-maxX, Math.min(maxX, tx)),
+    ty: Math.max(-maxY, Math.min(maxY, ty)),
+  };
+}
+
+export function calcLightboxZoom(state, deltaY, dx, dy, imgW, imgH, boxW, boxH, targetScale = null) {
+  const prev = Math.max(LB_ZOOM_MIN, Math.min(LB_ZOOM_MAX, state?.scale || 1));
+  const raw = targetScale != null
+    ? targetScale
+    : deltaY < 0
+      ? prev * LB_ZOOM_STEP
+      : prev / LB_ZOOM_STEP;
+  const scale = raw <= 1.02 ? 1 : Math.min(LB_ZOOM_MAX, Math.max(LB_ZOOM_MIN, raw));
+  if (scale === 1) return { scale: 1, tx: 0, ty: 0 };
+  const ratio = scale / prev;
+  const nextTx = dx - (dx - (state?.tx || 0)) * ratio;
+  const nextTy = dy - (dy - (state?.ty || 0)) * ratio;
+  const clamped = clampLightboxPan(nextTx, nextTy, scale, imgW, imgH, boxW, boxH);
+  return { scale, tx: clamped.tx, ty: clamped.ty };
+}
+
+function applyLbZoom() {
+  const img = F("lbImg");
+  const wrap = img?.closest(".lb-img");
+  const badge = F("lbZoomBadge");
+  if (!img || !wrap) return;
+  const zoomed = lbZoom.scale > 1;
+  img.style.transform = zoomed ? `translate(${lbZoom.tx}px, ${lbZoom.ty}px) scale(${lbZoom.scale})` : "";
+  wrap.classList.toggle("zoomed", zoomed);
+  if (!zoomed) wrap.classList.remove("dragging");
+  if (badge) {
+    badge.hidden = !zoomed;
+    if (zoomed) badge.textContent = `${Math.round(lbZoom.scale * 100)}%`;
+  }
+}
+
+function resetLbZoom() {
+  lbZoom = { scale: 1, tx: 0, ty: 0 };
+  applyLbZoom();
+}
+
+function initLightboxZoom() {
+  const img = F("lbImg");
+  const wrap = img?.closest(".lb-img");
+  const badge = F("lbZoomBadge");
+  if (!img || !wrap) return;
+  let drag = null;
+
+  wrap.addEventListener("wheel", (e) => {
+    if (F("lightbox")?.hidden || img.hidden || !img.getAttribute("src")) return;
+    if (!e.deltaY) return;
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    lbZoom = calcLightboxZoom(lbZoom, e.deltaY, dx, dy, img.offsetWidth, img.offsetHeight, wrap.clientWidth, wrap.clientHeight);
+    applyLbZoom();
+  }, { passive: false });
+
+  wrap.addEventListener("dblclick", (e) => {
+    if (img.hidden || e.target.closest("button")) return;
+    const r = wrap.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    lbZoom = lbZoom.scale > 1
+      ? { scale: 1, tx: 0, ty: 0 }
+      : calcLightboxZoom(lbZoom, -1, dx, dy, img.offsetWidth, img.offsetHeight, wrap.clientWidth, wrap.clientHeight, 2);
+    applyLbZoom();
+  });
+
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || lbZoom.scale <= 1 || img.hidden || e.target.closest("button")) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: lbZoom.tx, ty: lbZoom.ty };
+    wrap.classList.add("dragging");
+    try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+
+  wrap.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const clamped = clampLightboxPan(
+      drag.tx + (e.clientX - drag.x),
+      drag.ty + (e.clientY - drag.y),
+      lbZoom.scale,
+      img.offsetWidth,
+      img.offsetHeight,
+      wrap.clientWidth,
+      wrap.clientHeight,
+    );
+    lbZoom.tx = clamped.tx;
+    lbZoom.ty = clamped.ty;
+    applyLbZoom();
+  });
+
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    wrap.classList.remove("dragging");
+    try { wrap.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  wrap.addEventListener("pointerup", endDrag);
+  wrap.addEventListener("pointercancel", endDrag);
+  badge?.addEventListener("click", (e) => { e.stopPropagation(); resetLbZoom(); });
+  window.addEventListener("resize", () => {
+    if (lbZoom.scale <= 1 || F("lightbox")?.hidden) return;
+    const clamped = clampLightboxPan(lbZoom.tx, lbZoom.ty, lbZoom.scale, img.offsetWidth, img.offsetHeight, wrap.clientWidth, wrap.clientHeight);
+    lbZoom.tx = clamped.tx;
+    lbZoom.ty = clamped.ty;
+    applyLbZoom();
+  });
+}
+
 // ---------------------------------------------------------------- 燈箱
-export function openLightbox(list, i, gal = false) { lb = { list, i, gal }; renderLb(); openModal("#lightbox"); }
+export function openLightbox(list, i, gal = false) { lb = { list, i, gal }; resetLbZoom(); renderLb(); openModal("#lightbox"); }
 export function openLightboxRecord(rec, list) { const l = list?.length ? list : [rec]; openLightbox(l, Math.max(0, l.findIndex((x) => x.id === rec.id))); }
 
 async function step(d) {
@@ -518,6 +642,7 @@ async function copyMeta(rec, all) {
 }
 
 async function renderLb() {
+  resetLbZoom();
   const rec = lb.list[lb.i];
   const trash = inTrash();
   F("lbActions").hidden = trash;
