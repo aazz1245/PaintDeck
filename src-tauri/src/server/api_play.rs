@@ -22,10 +22,64 @@ fn have(list: &[Value], name: &str) -> Result<(), String> {
     crate::comfy::pick_alternative(name, &names).map(|_| ())
 }
 
+/// 在 ComfyUI UltralyticsDetectorProvider 清單裡找二次元專用人臉框模型（bbox/99coins_anime_girl_face_box.pt）
+fn find_face_bbox_model(list: &[Value]) -> Option<String> {
+    let want = graphs::FACE_BBOX_MODEL.to_lowercase();
+    let want_base = want.rsplit('/').next().unwrap_or(&want);
+    let mut base_match = None;
+    for v in list {
+        let Some(raw) = v.as_str() else { continue };
+        let norm = raw.replace('\\', "/").to_lowercase();
+        if norm == want {
+            return Some(raw.to_string());
+        }
+        if base_match.is_none() && norm.rsplit('/').next() == Some(want_base) {
+            base_match = Some(raw.to_string());
+        }
+    }
+    base_match
+}
+
+async fn collect_preview_pngs(app: &Shared, h: &Value) -> Result<Vec<Vec<u8>>, super::ApiError> {
+    let mut outs: Vec<(i64, Value)> = h["outputs"]
+        .as_object()
+        .map(|o| o.iter().map(|(k, v)| (k.parse().unwrap_or(0), v.clone())).collect())
+        .unwrap_or_default();
+    outs.sort_by_key(|x| x.0);
+    let mut pngs = vec![];
+    for (_, o) in outs {
+        for im in o["images"].as_array().into_iter().flatten() {
+            let s = |k: &str| im[k].as_str().unwrap_or("").to_string();
+            pngs.push(app.comfy.view(&s("filename"), &s("subfolder"), &s("type")).await.map_err(|e| bad(e.0))?);
+        }
+    }
+    Ok(pngs)
+}
+
+fn decode_mask_luma(bytes: &[u8], iw: u32, ih: u32) -> Result<image::GrayImage, String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("讀不了偵測結果：{e}"))?
+        .to_luma8();
+    Ok(if img.dimensions() == (iw, ih) {
+        img
+    } else {
+        image::imageops::resize(&img, iw, ih, image::imageops::FilterType::Nearest)
+    })
+}
+
 pub async fn models(State(app): State<Shared>) -> ApiResult {
     let sam = app.comfy.options("CheckpointLoaderSimple", "ckpt_name").await.unwrap_or_default();
     let bg = app.comfy.options("LoadBackgroundRemovalModel", "bg_removal_name").await.unwrap_or_default();
-    ok(json!({"sam3": have(&sam, graphs::SAM3_CKPT).is_ok(), "bg": have(&bg, graphs::BG_MODEL).is_ok(), "sam3_name": graphs::SAM3_CKPT, "bg_name": graphs::BG_MODEL}))
+    let ultra = app.comfy.options("UltralyticsDetectorProvider", "model_name").await.unwrap_or_default();
+    let face_bbox = find_face_bbox_model(&ultra).is_some();
+    ok(json!({
+        "sam3": have(&sam, graphs::SAM3_CKPT).is_ok(),
+        "bg": have(&bg, graphs::BG_MODEL).is_ok(),
+        "face_bbox": face_bbox,
+        "sam3_name": graphs::SAM3_CKPT,
+        "face_bbox_name": graphs::FACE_BBOX_MODEL,
+        "bg_name": graphs::BG_MODEL
+    }))
 }
 
 /// 等 ComfyUI 的 /history 出現這個任務，回傳那一筆（失敗回 ComfyUI 的錯誤訊息）；what＝錯誤訊息開頭（「偵測」「TTS」）
@@ -80,58 +134,137 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     // 檔名不一樣（改過名字、別的版本）也行：送出時 comfy.rs 會換成 ComfyUI 手上有的那個
     have(&sam, graphs::SAM3_CKPT).map_err(bad)?;
     let what = b.get("what").and_then(Value::as_str).unwrap_or("face");
-    let words: Vec<&str> = match what {
-        "hand" => vec!["hand"],
-        "both" => vec!["face", "hand"],
-        _ => vec!["face"],
-    };
     let th = b.get("threshold").and_then(Value::as_f64).unwrap_or(0.4);
-    let nodes = graphs::detect_graph(&init, &words, th);
-    let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
-    let h = wait_history(&app, &pid, "偵測").await.map_err(bad)?;
-
-    // PreviewImage 的結果在 temp；照節點編號排（先臉後手），每個物件一張
-    let mut outs: Vec<(i64, Value)> = h["outputs"]
-        .as_object()
-        .map(|o| o.iter().map(|(k, v)| (k.parse().unwrap_or(0), v.clone())).collect())
-        .unwrap_or_default();
-    outs.sort_by_key(|x| x.0);
-    let mut pngs = vec![];
-    for (_, o) in outs {
-        for im in o["images"].as_array().into_iter().flatten() {
-            let s = |k: &str| im[k].as_str().unwrap_or("").to_string();
-            pngs.push(app.comfy.view(&s("filename"), &s("subfolder"), &s("type")).await.map_err(|e| bad(e.0))?);
-        }
-    }
+    let ultra = if what != "hand" {
+        app.comfy.options("UltralyticsDetectorProvider", "model_name").await.unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let face_bbox_model = find_face_bbox_model(&ultra);
     let input = app.paths.input.clone();
     let stamp = format!("{:x}", random_seed());
-    let masks = blocking(move || -> Result<Vec<String>, String> {
-        let mut list = vec![];
-        for (k, bytes) in pngs.iter().enumerate() {
-            let img = image::load_from_memory(bytes).map_err(|e| format!("讀不了偵測結果：{e}"))?.to_luma8();
-            let img = if img.dimensions() == (iw, ih) {
-                img
-            } else {
-                image::imageops::resize(&img, iw, ih, image::imageops::FilterType::Nearest)
-            };
-            let Some(bb) = graphs::bbox_of(&img) else {
-                continue;
-            };
-            // 小於畫面 1/2000 的當雜點
-            let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
-            if area * 2000 < iw as u64 * ih as u64 {
-                continue;
+    let masks = if let Some(bbox_model) = face_bbox_model {
+        // 階段 A：用二次元專用 bbox/99coins_anime_girl_face_box.pt 精準框出每張人臉
+        let bbox_nodes = graphs::face_bbox_detect_graph(&init, &bbox_model, th);
+        let bbox_pid = app.comfy.submit(&Value::Object(bbox_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+        let bbox_h = wait_history(&app, &bbox_pid, "人臉偵測").await.map_err(bad)?;
+        let bbox_pngs = collect_preview_pngs(&app, &bbox_h).await?;
+        let (boxes, fallback_imgs): (Vec<(u32, u32, u32, u32)>, Vec<image::GrayImage>) =
+            blocking(move || -> Result<_, String> {
+                let mut found = vec![];
+                for bytes in &bbox_pngs {
+                    let img = decode_mask_luma(bytes, iw, ih)?;
+                    let Some(bb) = graphs::bbox_of(&img) else { continue };
+                    let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
+                    if area * 2000 < iw as u64 * ih as u64 {
+                        continue;
+                    }
+                    found.push((area, (bb.0, bb.1, bb.2 - bb.0, bb.3 - bb.1), img));
+                }
+                found.sort_by_key(|x| std::cmp::Reverse(x.0));
+                found.truncate(MAX_PARTS);
+                let mut bs = Vec::with_capacity(found.len());
+                let mut imgs = Vec::with_capacity(found.len());
+                for (_, bx, im) in found {
+                    bs.push(bx);
+                    imgs.push(im);
+                }
+                Ok((bs, imgs))
+            })
+            .await
+            .map_err(bad)?;
+
+        // 階段 B：把每張臉框交給原生 SAM3_Detect（box_inputs 路徑）做精細輪廓分割，空遮罩以 YOLO 框兜底
+        let sam_pngs = if !boxes.is_empty() {
+            let sam_nodes = graphs::sam3_boxes_detect_graph(&init, &boxes, th);
+            let sam_pid = app.comfy.submit(&Value::Object(sam_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+            let sam_h = wait_history(&app, &sam_pid, "SAM3 輪廓分割").await.map_err(bad)?;
+            collect_preview_pngs(&app, &sam_h).await?
+        } else {
+            vec![]
+        };
+
+        let hand_pngs = if what == "both" {
+            let hand_nodes = graphs::detect_graph(&init, &["hand"], th);
+            let hand_pid = app.comfy.submit(&Value::Object(hand_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+            let hand_h = wait_history(&app, &hand_pid, "偵測").await.map_err(bad)?;
+            collect_preview_pngs(&app, &hand_h).await?
+        } else {
+            vec![]
+        };
+
+        blocking(move || -> Result<Vec<String>, String> {
+            let mut list = vec![];
+            for (k, fb_img) in fallback_imgs.into_iter().enumerate() {
+                let chosen = match sam_pngs.get(k) {
+                    Some(bytes) => {
+                        let s_img = decode_mask_luma(bytes, iw, ih)?;
+                        let ok_sam = graphs::bbox_of(&s_img)
+                            .map(|bb| (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64 * 2000 >= iw as u64 * ih as u64)
+                            .unwrap_or(false);
+                        if ok_sam { s_img } else { fb_img }
+                    }
+                    None => fb_img,
+                };
+                let area = graphs::bbox_of(&chosen)
+                    .map(|bb| (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64)
+                    .unwrap_or(0);
+                if area * 2000 < iw as u64 * ih as u64 {
+                    continue;
+                }
+                let name = format!("aw_detail_{stamp}_f{k}.png");
+                chosen.save(input.join(&name)).map_err(|e| format!("存遮罩失敗：{e}"))?;
+                list.push((area, name));
             }
-            let name = format!("aw_detail_{stamp}_{k}.png");
-            img.save(input.join(&name)).map_err(|e| format!("存遮罩失敗：{e}"))?;
-            list.push((area, name));
-        }
-        // 大的先修
-        list.sort_by_key(|x| std::cmp::Reverse(x.0));
-        Ok(list.into_iter().take(MAX_PARTS).map(|x| x.1).collect())
-    })
-    .await
-    .map_err(bad)?;
+            for (k, bytes) in hand_pngs.iter().enumerate() {
+                let img = decode_mask_luma(bytes, iw, ih)?;
+                let Some(bb) = graphs::bbox_of(&img) else { continue };
+                let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
+                if area * 2000 < iw as u64 * ih as u64 {
+                    continue;
+                }
+                let name = format!("aw_detail_{stamp}_h{k}.png");
+                img.save(input.join(&name)).map_err(|e| format!("存遮罩失敗：{e}"))?;
+                list.push((area, name));
+            }
+            list.sort_by_key(|x| std::cmp::Reverse(x.0));
+            Ok(list.into_iter().take(MAX_PARTS).map(|x| x.1).collect())
+        })
+        .await
+        .map_err(bad)?
+    } else {
+        let words: Vec<&str> = match what {
+            "hand" => vec!["hand"],
+            "both" => vec!["face", "hand"],
+            _ => vec!["face"],
+        };
+        let nodes = graphs::detect_graph(&init, &words, th);
+        let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+        let h = wait_history(&app, &pid, "偵測").await.map_err(bad)?;
+        let pngs = collect_preview_pngs(&app, &h).await?;
+        blocking(move || -> Result<Vec<String>, String> {
+            let mut list = vec![];
+            for (k, bytes) in pngs.iter().enumerate() {
+                let img = decode_mask_luma(bytes, iw, ih)?;
+                let Some(bb) = graphs::bbox_of(&img) else {
+                    continue;
+                };
+                // 小於畫面 1/2000 的當雜點
+                let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
+                if area * 2000 < iw as u64 * ih as u64 {
+                    continue;
+                }
+                let name = format!("aw_detail_{stamp}_{k}.png");
+                img.save(input.join(&name)).map_err(|e| format!("存遮罩失敗：{e}"))?;
+                list.push((area, name));
+            }
+            // 大的先修
+            list.sort_by_key(|x| std::cmp::Reverse(x.0));
+            Ok(list.into_iter().take(MAX_PARTS).map(|x| x.1).collect())
+        })
+        .await
+        .map_err(bad)?
+    };
     if masks.is_empty() {
         let thing = match what {
             "hand" => "手",

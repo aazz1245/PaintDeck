@@ -708,6 +708,8 @@ const OUTPAINT_HINT: &str = "Extend the scene naturally into the empty gray bord
 
 /// 修臉／修手用的偵測模型（ComfyUI 0.38 原生 SAM3_Detect；Comfy-Org/sam3.1，放 models\checkpoints）
 pub const SAM3_CKPT: &str = "sam3.1_multiplex_fp16.safetensors";
+/// 二次元專用人臉框偵測模型（UltralyticsDetectorProvider，放 models\ultralytics\bbox）
+pub const FACE_BBOX_MODEL: &str = "bbox/99coins_anime_girl_face_box.pt";
 /// SAM3 找每顆頭的詞：後面的「:8」＝最多 8 個（ComfyUI 的 SAM3 詞不加 :N 只回分數最高的 1 個，2026-11-17 查 sam3_clip._parse_prompts）
 pub const HEAD_PROMPT: &str = "head:8";
 /// SAM3 每個詞最多找幾個（修臉修手、預演台找人、漫畫找頭）
@@ -728,6 +730,61 @@ pub fn detect_graph(image: &str, words: &[&str], threshold: f64) -> Map<String, 
         let det = g.add(
             "SAM3_Detect",
             json!({"model": ck, "image": li, "conditioning": cond, "threshold": threshold.clamp(0.05, 0.95), "refine_iterations": 2, "individual_masks": true}),
+        );
+        let mi = g.add("MaskToImage", json!({"mask": det}));
+        g.add("PreviewImage", json!({"images": mi}));
+    }
+    g.nodes
+}
+
+/// 二次元專用人臉框偵測（階段 A）：UltralyticsDetectorProvider + BboxDetectorSEGS + ImpactSEGSToMaskList，
+/// 每個偵測到的人臉輸出 1 張黑白框遮罩（0 張臉時 ImpactSEGSToMaskList 安全回傳全黑空遮罩）
+pub fn face_bbox_detect_graph(image: &str, bbox_model: &str, threshold: f64) -> Map<String, Value> {
+    let mut g = Graph::new("anima");
+    let li = g.add("LoadImage", json!({"image": image}));
+    let det = g.add("UltralyticsDetectorProvider", json!({"model_name": bbox_model}));
+    let segs = g.add(
+        "BboxDetectorSEGS",
+        json!({
+            "bbox_detector": det,
+            "image": li,
+            "threshold": threshold.clamp(0.05, 0.95),
+            "dilation": 0,
+            "crop_factor": 1.0,
+            "drop_size": 10,
+            "labels": "all"
+        }),
+    );
+    let masks = g.add("ImpactSEGSToMaskList", json!({"segs": segs}));
+    let mi = g.add("MaskToImage", json!({"mask": masks}));
+    g.add("PreviewImage", json!({"images": mi}));
+    g.nodes
+}
+
+/// SAM 3 框內精準分割（階段 B）：載入一次 SAM3_CKPT，把每個 (x, y, width, height) 臉框
+/// 透過原生 PrimitiveBoundingBox 餵給 SAM3_Detect（不傳 conditioning，走 box_inputs 精修路徑），
+/// 為每張人臉輸出高貼合度的輪廓遮罩
+pub fn sam3_boxes_detect_graph(image: &str, boxes: &[(u32, u32, u32, u32)], threshold: f64) -> Map<String, Value> {
+    let mut g = Graph::new("anima");
+    let ck = g.add("CheckpointLoaderSimple", json!({"ckpt_name": SAM3_CKPT}));
+    let li = g.add("LoadImage", json!({"image": image}));
+    let th = threshold.clamp(0.05, 0.95);
+    for &(x, y, w, h) in boxes {
+        let bw = w.max(1).min(16384);
+        let bh = h.max(1).min(16384);
+        let bx = x.min(16384);
+        let by = y.min(16384);
+        let bb = g.add("PrimitiveBoundingBox", json!({"x": bx, "y": by, "width": bw, "height": bh}));
+        let det = g.add(
+            "SAM3_Detect",
+            json!({
+                "model": ck,
+                "image": li,
+                "bboxes": bb,
+                "threshold": th,
+                "refine_iterations": 2,
+                "individual_masks": true
+            }),
         );
         let mi = g.add("MaskToImage", json!({"mask": det}));
         g.add("PreviewImage", json!({"images": mi}));
@@ -2857,5 +2914,34 @@ mod tests {
         assert_eq!(g3.values().filter(|v| v["class_type"] == "ImageScale").count(), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn face_bbox_and_sam3_boxes_detect_graphs() {
+        let gb = face_bbox_detect_graph("in.png", FACE_BBOX_MODEL, 0.4);
+        let prov: Vec<_> = gb.values().filter(|v| v["class_type"] == "UltralyticsDetectorProvider").collect();
+        assert_eq!(prov.len(), 1);
+        assert_eq!(prov[0]["inputs"]["model_name"], FACE_BBOX_MODEL);
+        let segs: Vec<_> = gb.values().filter(|v| v["class_type"] == "BboxDetectorSEGS").collect();
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0]["inputs"]["threshold"], 0.4);
+        assert_eq!(segs[0]["inputs"]["dilation"], 0);
+        assert_eq!(segs[0]["inputs"]["crop_factor"], 1.0);
+        assert_eq!(gb.values().filter(|v| v["class_type"] == "ImpactSEGSToMaskList").count(), 1);
+        assert_eq!(gb.values().filter(|v| v["class_type"] == "PreviewImage").count(), 1);
+
+        let gs = sam3_boxes_detect_graph("in.png", &[(100, 80, 120, 140), (420, 90, 110, 130)], 0.4);
+        assert_eq!(gs.values().filter(|v| v["class_type"] == "CheckpointLoaderSimple").count(), 1);
+        let bbs: Vec<_> = gs.values().filter(|v| v["class_type"] == "PrimitiveBoundingBox").collect();
+        assert_eq!(bbs.len(), 2);
+        let dets: Vec<_> = gs.values().filter(|v| v["class_type"] == "SAM3_Detect").collect();
+        assert_eq!(dets.len(), 2);
+        for d in &dets {
+            assert!(d["inputs"].get("bboxes").is_some(), "SAM3_Detect 應接 PrimitiveBoundingBox");
+            assert!(d["inputs"].get("conditioning").is_none(), "走框提示精修時不應帶文字 conditioning");
+            assert_eq!(d["inputs"]["refine_iterations"], 2);
+            assert_eq!(d["inputs"]["individual_masks"], true);
+        }
+        assert_eq!(gs.values().filter(|v| v["class_type"] == "PreviewImage").count(), 2);
     }
 }
