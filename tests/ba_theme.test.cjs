@@ -64,10 +64,14 @@ test("ba-theme.css 嚴守四色按鈕填充規範：無紅底危險鈕、無紫�
   assert.match(baCss, /body\.ba-motion-paused::before/);
 });
 
-test("ba-init.js 正確綁定點擊光效與背景呼吸設定開關及側欄裝飾", () => {
+test("ba-init.js 正確綁定點擊光效、柔和強度與背景呼吸設定開關及側欄裝飾", () => {
   assert.match(indexHtml, /id="setBaFx"/);
+  assert.match(indexHtml, /id="setBaFxStrength"/);
   assert.match(indexHtml, /id="setBaBreathe"/);
   assert.match(baInit, /baClickFx/);
+  assert.match(baInit, /baClickFxStrength/);
+  assert.match(baInit, /DEFAULT_FX_STRENGTH = 35/);
+  assert.match(baInit, /updateConfig\(\{\s*opacity,\s*scale\s*\}\)/);
   assert.match(baInit, /baBgBreathe/);
   assert.match(baInit, /ba-rail-motifs/);
 });

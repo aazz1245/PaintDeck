@@ -1876,6 +1876,11 @@
       <label>等圖時的小玩具與 BA 風格動效</label>
       <label class="check"><input type="checkbox" id="setGummy"> 軟糖小熊：生成時掉進觀景窗，可以用滑鼠抓起來拉、壓、甩；圖畫完就掉出去（會多用一點顯卡）</label>
       <label class="check"><input type="checkbox" id="setBaFx" checked> BA 點擊光效：點按頁面或彈窗時顯示蔚藍檔案圓環與三角光效（系統開啟「減少動態效果」時自動停用）</label>
+      <div class="fader-row" style="max-width:340px;margin:4px 0 4px 26px">
+        <span class="name">BA 光效強度</span>
+        <input type="range" id="setBaFxStrength" min="10" max="100" step="5" value="35" style="flex:1">
+        <output class="vfd sm" id="setBaFxStrengthVal">35%</output>
+      </div>
       <label class="check"><input type="checkbox" id="setBaBreathe" checked> BA 背景呼吸：背景幾何光層以柔和節奏交替明暗（僅背景動畫，不影響正文清晰度）</label>
     </section>
     <section class="box" id="setWinBox" hidden>
