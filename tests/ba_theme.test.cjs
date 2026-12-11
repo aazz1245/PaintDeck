@@ -22,7 +22,7 @@ test("index.html 僅有唯一主標題品牌標誌（data-ba-brand-logo）且指
   assert.doesNotMatch(setupHtml, /data-ba-brand-logo/, "安裝精靈不應重複插入第二個品牌標誌");
 });
 
-test("BA 風格資源與未修改的 ba-click-fx 點擊光效引擎完整就位", () => {
+test("BA 風格靜態視覺資源就位，且未啟用滑鼠點擊光效", () => {
   const requiredFiles = [
     "ui/ba/background/Scenario_Bg.png",
     "ui/ba/background/UITex_BGPoliLight_1.png",
@@ -31,16 +31,16 @@ test("BA 風格資源與未修改的 ba-click-fx 點擊光效引擎完整就位"
     "ui/ba/fx/Popup_Img_Deco_1.png",
     "ui/ba/fx/Popup_Img_Deco_2.png",
     "ui/ba/brand-logo/LICENSE.txt",
-    "ui/ba/ba-effects-upstream.js",
-    "ui/ba/vendor/ba-click-fx/fx.js",
-    "ui/ba/vendor/ba-click-fx/LICENSE",
   ];
   for (const rel of requiredFiles) {
     assert.equal(fs.existsSync(path.join(root, rel)), true, `缺少必要 BA 資產: ${rel}`);
   }
-  assert.match(indexHtml, /<body[^>]*class="ba-theme"[^>]*data-ba-effects="3"/);
+  assert.match(indexHtml, /<body[^>]*class="ba-theme"/);
+  assert.doesNotMatch(indexHtml, /data-ba-effects/);
+  assert.doesNotMatch(indexHtml, /ba-effects-upstream\.js/);
+  assert.equal(fs.existsSync(path.join(root, "ui", "ba", "ba-effects-upstream.js")), false);
+  assert.equal(fs.existsSync(path.join(root, "ui", "ba", "vendor", "ba-click-fx")), false);
   assert.match(indexHtml, /<link rel="stylesheet" href="\/static\/css\/ba-theme\.css">/);
-  assert.match(indexHtml, /<script type="module" src="\/static\/ba\/ba-effects-upstream\.js"><\/script>/);
   assert.match(indexHtml, /<script type="module" src="\/static\/js\/ba-init\.js"><\/script>/);
   assert.match(setupHtml, /<link rel="stylesheet" href="\/static\/css\/ba-theme\.css">/);
 });
@@ -64,14 +64,10 @@ test("ba-theme.css 嚴守四色按鈕填充規範：無紅底危險鈕、無紫�
   assert.match(baCss, /body\.ba-motion-paused::before/);
 });
 
-test("ba-init.js 正確綁定點擊光效、柔和強度與背景呼吸設定開關及側欄裝飾", () => {
-  assert.match(indexHtml, /id="setBaFx"/);
-  assert.match(indexHtml, /id="setBaFxStrength"/);
+test("ba-init.js 正確綁定背景呼吸設定開關及側欄裝飾", () => {
+  assert.doesNotMatch(indexHtml, /id="setBaFx"/);
+  assert.doesNotMatch(indexHtml, /id="setBaFxStrength"/);
   assert.match(indexHtml, /id="setBaBreathe"/);
-  assert.match(baInit, /baClickFx/);
-  assert.match(baInit, /baClickFxStrength/);
-  assert.match(baInit, /DEFAULT_FX_STRENGTH = 35/);
-  assert.match(baInit, /updateConfig\(\{\s*opacity,\s*scale\s*\}\)/);
   assert.match(baInit, /baBgBreathe/);
   assert.match(baInit, /ba-rail-motifs/);
 });

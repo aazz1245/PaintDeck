@@ -22,7 +22,7 @@
 
 ### 1. 全新蔚藍檔案（Blue Archive）視覺與互動
 - **獨立 BA 主題系統**（`ui/css/ba-theme.css`）：藏青文字、深藍結構、青藍／淺藍／純白／明黃四色按鈕填充系統（危險與停止按鈕改採白底語意紅描邊，全介面零紫色），提供**淺色經典**與**深色夏萊夜航**雙主題即時切換。
-- **細節與動效**：唯一透明主標題標誌（`繪匣 PaintDeck`）、`Scenario_Bg` + 雙層 `BGPoliLight` 幾何反相呼吸背景、頂欄與彈窗漸淡三角拼片、原生未修改 `ba-click-fx` 點擊光效引擎（設定頁可獨立開關，並遵循系統「減少動態效果」偏好）。
+- **細節與動效**：唯一透明主標題標誌（`繪匣 PaintDeck`）、`Scenario_Bg` + 雙層 `BGPoliLight` 幾何反相呼吸背景（設定頁可獨立開關，並遵循系統「減少動態效果」偏好）、頂欄與彈窗漸淡三角拼片。
 - **全新應用圖示**：同步更新桌面捷徑、Windows 任務列、系統匣與網頁 Favicon 專屬 BA 風格繪板與畫筆圖示。
 
 ### 2. 多家族模型與 Krea 2 深度適配
@@ -66,7 +66,7 @@
 | `src-tauri/` | Rust 後端與 Tauri 2 桌面殼（`graphs.rs` 節點圖構建、`server/` Axum 本機 API、`updater.rs` 獨立版設定、`icons/` 應用圖示） |
 | `ui/` | 原生 HTML / CSS / ES Module 前端（免打包，直接重新整理頁面即生效） |
 | `ui/css/ba-theme.css` | 蔚藍檔案（BA）獨立視覺主題覆寫層（淺色＋深色） |
-| `ui/ba/` | BA 背景紋理、主標題標誌、應用圖示與未修改原版 `ba-click-fx` 引擎 |
+| `ui/ba/` | BA 背景紋理、主標題標誌與應用圖示 |
 | `resources/` | 附帶詞庫、姿勢資源、節點範本與工具設定 |
 | `tests/` | Node.js 原生測試集（`*.test.cjs`） |
 
@@ -102,7 +102,7 @@ cargo test --test golden_graphs
 
 | 版本 | 日期 | 摘要 |
 |---|---|---|
-| **v1.0.0** | 2026-12-11 | **正式獨立倉庫首發版**：關閉上游自動更新並獨立版本線；全面換裝蔚藍檔案（BA）風格前端主題、唯一透明主標題標誌、雙主題適配與 `ba-click-fx` 點擊光效；換裝全新 BA 風格桌面／任務列／系統匣／Favicon 圖示；整合 3 階段放大管線、二次元人臉偵測＋原生 SAM 3 修臉（嚴格沿用原圖模型）、2.9B Depth Auto-Remap、Krea 2 Hybrid 雙模型、圖生圖原圖尺寸無損二採與圖庫燈箱滾輪縮放。 |
+| **v1.0.0** | 2026-12-11 | **正式獨立倉庫首發版**：關閉上游自動更新並獨立版本線；全面換裝蔚藍檔案（BA）風格前端主題、唯一透明主標題標誌與淺／深雙主題適配；換裝全新 BA 風格桌面／任務列／系統匣／Favicon 圖示；整合 3 階段放大管線、二次元人臉偵測＋原生 SAM 3 修臉（嚴格沿用原圖模型）、2.9B Depth Auto-Remap、Krea 2 Hybrid 雙模型、圖生圖原圖尺寸無損二採與圖庫燈箱滾輪縮放。 |
 
 ---
 
@@ -110,5 +110,5 @@ cargo test --test golden_graphs
 
 本專案以 **GNU General Public License v3.0（GPL-3.0）** 授權開源，詳見 [LICENSE](LICENSE)。
 
-- 內附之第三方元件、引擎與資料（包含但不限於 `ba-click-fx`、`bluearchive-logo` 演算法、FableCut 剪輯台、WeiLin 詞庫等）各自保留原專案授權與聲明，見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 與對應目錄內之 `LICENSE` 檔案。
+- 內附之第三方元件、引擎與資料（包含但不限於 `bluearchive-logo` 演算法、FableCut 剪輯台、WeiLin 詞庫等）各自保留原專案授權與聲明，見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 與對應目錄內之 `LICENSE` 檔案。
 - 感謝原 PaintDeck 開源專案與 ComfyUI 社群提供的基礎生態支援。

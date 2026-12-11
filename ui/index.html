@@ -15,7 +15,7 @@
 { "imports": { "three": "/static/vendor/three/three.module.min.js", "three/addons/": "/static/vendor/three/addons/" } }
 </script>
 </head>
-<body class="ba-theme" data-ba-effects="3">
+<body class="ba-theme">
 <!-- 版面：一台 80 年代的「生圖工作站」（設計稿第 6 版，design\cassette.html）。
      元素的 id 跟舊版網頁一樣，js 的功能程式沿用；外觀、版面、旋鈕推桿等元件是新的（css/app.css、js/deck.js） -->
 <div class="unit" id="unit">
@@ -1873,14 +1873,8 @@
       <div class="row gap"><button class="akey sm" id="setAiOpen" data-ic="chip" type="button">給 AI 操作…</button></div>
     </section>
     <section class="box">
-      <label>等圖時的小玩具與 BA 風格動效</label>
+      <label>等圖時的小玩具與 BA 背景動效</label>
       <label class="check"><input type="checkbox" id="setGummy"> 軟糖小熊：生成時掉進觀景窗，可以用滑鼠抓起來拉、壓、甩；圖畫完就掉出去（會多用一點顯卡）</label>
-      <label class="check"><input type="checkbox" id="setBaFx" checked> BA 點擊光效：點按頁面或彈窗時顯示蔚藍檔案圓環與三角光效（系統開啟「減少動態效果」時自動停用）</label>
-      <div class="fader-row" style="max-width:340px;margin:4px 0 4px 26px">
-        <span class="name">BA 光效強度</span>
-        <input type="range" id="setBaFxStrength" min="10" max="100" step="5" value="35" style="flex:1">
-        <output class="vfd sm" id="setBaFxStrengthVal">35%</output>
-      </div>
       <label class="check"><input type="checkbox" id="setBaBreathe" checked> BA 背景呼吸：背景幾何光層以柔和節奏交替明暗（僅背景動畫，不影響正文清晰度）</label>
     </section>
     <section class="box" id="setWinBox" hidden>
@@ -2615,7 +2609,6 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <input type="file" id="filePick" accept="image/*" hidden>
 <script type="module" src="/static/js/main.js"></script>
-<script type="module" src="/static/ba/ba-effects-upstream.js"></script>
 <script type="module" src="/static/js/ba-init.js"></script>
 <div class="modal" id="updateModal" hidden>
   <div class="win" style="width:min(680px,94vw);max-height:85vh;overflow:auto">
