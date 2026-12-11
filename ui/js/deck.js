@@ -53,15 +53,8 @@ export function setIc(el, n) {
   el.insertAdjacentHTML("afterbegin", ic(n));
 }
 
-// 程式圖示：米白機身、深色小窗裡一個琥珀色點陣 A、底下四色條紋
-export const appIcon = (px) => `<svg class="appic" width="${px}" height="${px}" viewBox="0 0 64 64" aria-hidden="true">
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13" fill="#e6dfcd" stroke="#a99f86" stroke-width="2"/>
-  <path d="M4 16a13 13 0 0 1 13-13h30a13 13 0 0 1 13 13" fill="none" stroke="#f7f2e4" stroke-width="2"/>
-  <rect x="10" y="10" width="44" height="24" rx="4" fill="#0b120d"/>
-  <g fill="#ffb547"><rect x="23.25" y="16.75" width="3.5" height="14"/><rect x="37.25" y="16.75" width="3.5" height="14"/><rect x="26.75" y="13.25" width="10.5" height="3.5"/><rect x="26.75" y="20.25" width="10.5" height="3.5"/></g>
-  <rect x="10" y="40" width="44" height="3.5" fill="#e2a72b"/><rect x="10" y="44.5" width="44" height="3.5" fill="#e6742c"/>
-  <rect x="10" y="49" width="44" height="3.5" fill="#c8412d"/><rect x="10" y="53.5" width="44" height="3.5" fill="#6b4a2b"/>
-</svg>`;
+// 程式圖示：蔚藍檔案風格繪匣 PaintDeck 圖示（ui/ba/app-icon.png）
+export const appIcon = (px) => `<img class="appic" src="/static/ba/app-icon.png" width="${px}" height="${px}" alt="" aria-hidden="true">`;
 
 // ---------------------------------------------------------------- 按鍵音（可以關；聲音本身在 sfx.js）
 let soundOn = store.get("sound", true), keyDown = false;

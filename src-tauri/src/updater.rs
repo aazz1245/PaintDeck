@@ -19,10 +19,10 @@ pub struct Update {
     pub body: Option<String>,
 }
 
-// 匯出公開版時只改這個常數；不能用環境變數或使用者設定繞過。
-pub const CHANNEL: &str = "public";
-pub const ENDPOINT: &str = "https://github.com/sressky12-ux/PaintDeck/releases/latest/download/latest.json";
-pub const RELEASES: &str = "https://github.com/sressky12-ux/PaintDeck/releases";
+// 獨立倉庫版本：關閉上游自動更新，維持手動管理。
+pub const CHANNEL: &str = "private";
+pub const ENDPOINT: &str = "https://github.com/aazz1245/PaintDeck/releases/latest/download/latest.json";
+pub const RELEASES: &str = "https://github.com/aazz1245/PaintDeck/releases";
 
 fn allowed(channel: &str, desktop: bool) -> bool { channel == "public" && desktop }
 
