@@ -723,6 +723,7 @@
   <div class="toolbar">
     <div class="gal-arch-group row" id="galArchGroup">
       <select id="galArchive" class="gal-archive" aria-label="圖庫歸檔分類" title="依模型家族或放大成圖切換歸檔（預設 Newest 顯示全部最新）"><option value="newest" selected>Newest（全部）</option><option value="anima">Anima</option><option value="krea2">Krea 2</option><option value="moss">MOSS</option><option value="upscaled">放大後成圖</option></select>
+      <select id="galDate" class="gal-archive gal-date" aria-label="時間區間" title="按建立時間區間篩選圖片"><option value="" selected>全部時間</option><option value="today">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 3 個月</option><option value="month">本月</option><option value="custom">自訂時間區間…</option></select>
       <div class="piano row" id="galFilter" role="group" aria-label="圖庫範圍"><button data-f="fav" data-ic="star" type="button" aria-pressed="false">收藏</button><button data-f="trash" data-ic="eject" type="button" aria-pressed="false">回收區<span class="cnt" id="galTrashN"></span></button></div>
     </div>
     <div class="scr search-scr"><span data-ic="search" class="sic"></span><input type="search" id="galQ" placeholder="搜尋提示詞、想法或種子…（按 / 跳到這裡）" aria-label="搜尋圖庫"></div>
@@ -733,13 +734,18 @@
     <select id="galPer" class="sm" aria-label="每頁幾張" title="每頁顯示幾張"><option value="10">每頁 10 張</option><option value="30">每頁 30 張</option><option value="50" selected>每頁 50 張</option><option value="100">每頁 100 張</option></select>
     <button class="akey sm" id="galSelMode" type="button" title="多選（也可以 Ctrl＋點圖、Shift＋點圖選一段）">多選</button>
   </div>
+  <div class="toolbar sub-toolbar gal-date-bar" id="galDateCustom" hidden>
+    <span class="muted sm">時間區間</span>
+    <input type="date" id="galFrom" aria-label="開始日期">
+    <span class="muted">～</span>
+    <input type="date" id="galTo" aria-label="結束日期">
+    <button class="akey sm" id="galDateClear" type="button" title="重置為全部時間">清除時間</button>
+  </div>
   <div class="toolbar sub-toolbar" id="galFilters" hidden>
     <select id="galMode" aria-label="模式"><option value="">所有模式</option><option value="txt2img">文生圖</option><option value="img2img">圖生圖</option><option value="inpaint">局部重繪</option><option value="multiref">多圖參考</option><option value="upscale">放大</option><option value="strip">一鍵脫衣</option><option value="sheet">四視圖編輯</option><option value="outpaint">擴圖</option><option value="detail">修細節</option><option value="diff">差分</option><option value="rembg">去背</option><option value="xy">對照表</option><option value="video">影片</option><option value="imported">其他（ComfyUI）</option></select>
     <select id="galFamily" aria-label="模型家族"><option value="">所有家族</option><option value="anima">Anima（動漫）</option><option value="krea2">Krea 2</option><option value="moss">MOSS-Image（文生圖繪圖）</option><option value="qwen21">Qwen 2.1（編輯）</option><option value="sdxl">SDXL</option><option value="custom">匯入的工作流</option></select>
     <select id="galModel" aria-label="模型"><option value="">所有模型</option></select>
     <select id="galLora" aria-label="LoRA"><option value="">所有 LoRA</option></select>
-    <select id="galDate" aria-label="日期"><option value="">所有日期</option><option value="today">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option><option value="custom">自訂日期…</option></select>
-    <span class="row" id="galDateCustom" hidden><input type="date" id="galFrom" aria-label="開始日期"><span class="muted">～</span><input type="date" id="galTo" aria-label="結束日期"></span>
     <select id="galSort" aria-label="排序"><option value="new">新到舊</option><option value="old">舊到新</option><option value="fav">收藏的排前面</option></select>
     <select id="galSize" aria-label="縮圖大小"><option value="150">小縮圖</option><option value="220">中縮圖</option><option value="320">大縮圖</option></select>
     <button class="akey sm" id="galClearF" type="button">清除篩選</button>

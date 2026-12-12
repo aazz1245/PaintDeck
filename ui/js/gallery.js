@@ -14,9 +14,29 @@ let selMode = false, lastClicked = null;
 
 const F = (id) => $("#" + id);
 const FILTER_IDS = ["galMode", "galFamily", "galModel", "galLora", "galDate", "galFrom", "galTo", "galSort", "galSize", "galPer"];
+const PERSIST_FILTER_IDS = ["galMode", "galFamily", "galModel", "galLora", "galSort", "galSize", "galPer"];
 const ARCHIVE_LABELS = { newest: "Newest（全部）", anima: "Anima", krea2: "Krea 2", moss: "MOSS", upscaled: "放大後成圖" };
 const per = () => +F("galPer").value || 50;
 const pages = () => Math.max(1, Math.ceil(total / per()));
+
+function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime() / 1000; }
+
+export function computeDateRange(v, fromStr = "", toStr = "", nowMs = Date.now()) {
+  if (v === "today") return [dayStart(nowMs), null];
+  if (v === "7" || v === "30" || v === "90") return [dayStart(nowMs - (+v - 1) * 864e5), null];
+  if (v === "month") {
+    const d = new Date(nowMs);
+    d.setDate(1);
+    d.setHours(0, 0, 0, 0);
+    return [d.getTime() / 1000, null];
+  }
+  if (v === "custom") {
+    let a = String(fromStr || "").trim(), b = String(toStr || "").trim();
+    if (a && b && a > b) [a, b] = [b, a];
+    return [a ? dayStart(a + "T00:00") : null, b ? dayStart(b + "T00:00") + 86400 : null];
+  }
+  return [null, null];
+}
 
 export function matchesArchive(rec, arch = "newest") {
   if (!arch || arch === "newest") return true;
@@ -46,6 +66,13 @@ function syncScopeUI() {
     archEl.classList.toggle("is-filtered", view !== "trash" && archive !== "newest");
     archEl.classList.toggle("is-trash", view === "trash");
   }
+  const dateEl = F("galDate");
+  if (dateEl) {
+    dateEl.classList.toggle("is-filtered", view !== "trash" && !!dateEl.value);
+    dateEl.classList.toggle("is-trash", view === "trash");
+  }
+  const customBar = F("galDateCustom");
+  if (customBar) customBar.hidden = view === "trash" || F("galDate")?.value !== "custom";
   const favBtn = $("#galFilter [data-f='fav']");
   const trashBtn = $("#galFilter [data-f='trash']");
   const favOn = favOnly && view !== "trash";
@@ -85,11 +112,20 @@ export function init() {
     saveFilters();
   };
   for (const id of FILTER_IDS) F(id).addEventListener("change", () => {
-    if (id === "galDate") F("galDateCustom").hidden = F("galDate").value !== "custom";
+    if (id === "galDate" || id === "galFrom" || id === "galTo") {
+      if (view === "trash") view = "all";
+      syncScopeUI();
+    }
     if (id === "galSize") applySize();
     saveFilters();
     if (id === "galPer") goPage(1);
     else if (id !== "galSize") reload();
+  });
+  F("galDateClear")?.addEventListener("click", () => {
+    F("galDate").value = ""; F("galFrom").value = ""; F("galTo").value = "";
+    syncScopeUI();
+    saveFilters();
+    reload();
   });
   F("galClearF").onclick = () => {
     for (const id of ["galMode", "galFamily", "galModel", "galLora", "galDate", "galFrom", "galTo"]) F(id).value = "";
@@ -154,32 +190,23 @@ export function init() {
 // ---------------------------------------------------------------- 篩選
 function saveFilters() {
   const f = { open: !F("galFilters").hidden };
-  for (const id of FILTER_IDS) f[id] = F(id).value;
+  for (const id of PERSIST_FILTER_IDS) f[id] = F(id).value;
   store.set("galFilters", f);
 }
 function restoreFilters() {
   const f = store.get("galFilters", {});
   F("galFilters").hidden = !f.open;
   F("galFiltToggle").setAttribute("aria-expanded", String(!!f.open));
-  for (const id of FILTER_IDS) if (f[id] !== undefined && id !== "galModel" && id !== "galLora") F(id).value = f[id];
+  for (const id of PERSIST_FILTER_IDS) if (f[id] !== undefined && id !== "galModel" && id !== "galLora") F(id).value = f[id];
+  F("galDate").value = ""; F("galFrom").value = ""; F("galTo").value = "";
   F("galSize").value = f.galSize || "220";
   F("galPer").value = ["10", "30", "50", "100"].includes(f.galPer) ? f.galPer : "50";
-  F("galDateCustom").hidden = F("galDate").value !== "custom";
+  F("galDateCustom").hidden = true;
   applySize();
 }
 function applySize() { F("galGrid").style.setProperty("--tile", F("galSize").value + "px"); }
 
-function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime() / 1000; }
-function dateRange() {
-  const v = F("galDate").value;
-  if (v === "today") return [dayStart(Date.now()), null];
-  if (v === "7" || v === "30") return [dayStart(Date.now() - (+v - 1) * 864e5), null];
-  if (v === "custom") {
-    const a = F("galFrom").value, b = F("galTo").value;
-    return [a ? dayStart(a + "T00:00") : null, b ? dayStart(b + "T00:00") + 86400 : null];
-  }
-  return [null, null];
-}
+function dateRange() { return computeDateRange(F("galDate").value, F("galFrom").value, F("galTo").value); }
 
 function query(offset, limit) {
   const [from, to] = dateRange();
@@ -191,13 +218,15 @@ function query(offset, limit) {
     if (archive && archive !== "newest") qs.set("archive", archive);
   }
   for (const [k, id] of [["mode", "galMode"], ["family", "galFamily"], ["model", "galModel"], ["lora", "galLora"]]) if (F(id).value) qs.set(k, F(id).value);
-  if (from) qs.set("from", from);
-  if (to) qs.set("to", to);
+  if (view !== "trash") {
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+  }
   return qs;
 }
 
 function activeFilters() {
-  return ["galMode", "galFamily", "galModel", "galLora", "galDate"].filter((id) => F(id).value).length + (F("galSort").value !== "new" ? 1 : 0);
+  return ["galMode", "galFamily", "galModel", "galLora"].filter((id) => F(id).value).length + (F("galSort").value !== "new" ? 1 : 0);
 }
 
 async function loadFacets() {
@@ -250,6 +279,9 @@ export function invalidate() { loaded = false; clearSel(); }  // 恢復原廠、
 
 export function onNewImage(rec) {
   if (!loaded || view === "trash" || favOnly || F("galQ").value || activeFilters() || !matchesArchive(rec, archive)) return;
+  const [from, to] = dateRange();
+  const ts = typeof rec?.created === "number" ? rec.created : Date.now() / 1000;
+  if ((from != null && ts < from) || (to != null && ts >= to)) return;
   total++;
   // 新圖在第 1 頁最前面：在第 1 頁就直接插進去，擠出這頁最後一張；在別頁只更新張數
   if (page === 1) {
@@ -337,7 +369,7 @@ function renderPager() {
 
 function emptyState() {
   if (view === "trash") return el("div", { class: "empty-state" }, "回收區是空的。");
-  if (F("galQ").value || activeFilters()) return el("div", { class: "empty-state" }, "沒有符合條件的圖。", el("button", { class: "btn sm", onclick: () => F("galClearF").click() }, "清除篩選"));
+  if (F("galQ").value || activeFilters() || F("galDate").value) return el("div", { class: "empty-state" }, "沒有符合條件的圖。", el("button", { class: "btn sm", onclick: () => F("galClearF").click() }, "清除篩選"));
   if (favOnly) {
     const lbl = archive !== "newest" ? `「${ARCHIVE_LABELS[archive] || archive}」分類裡還沒有收藏的圖。` : "還沒有收藏的圖。在圖上按「☆ 收藏」或燈箱裡按 F。";
     return el("div", { class: "empty-state" }, lbl);

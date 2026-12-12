@@ -1793,14 +1793,17 @@ html.app .ba-theme .unit-head {
   word-break: break-word;
 }
 
-/* ---------- 16. 圖庫頂欄歸檔下拉（#galArchGroup / #galArchive） ---------- */
-.gal-arch-group { gap: 6px; align-items: stretch; }
+/* ---------- 16. 圖庫頂欄歸檔與時間區間下拉（#galArchGroup / #galArchive / #galDate） ---------- */
+.gal-arch-group { gap: 6px; align-items: stretch; flex-wrap: wrap; }
 .gal-archive {
-  min-width: 148px;
+  min-width: 144px;
   font: 700 12.5px/1.2 var(--f-ui);
   padding: 6px 10px;
   cursor: pointer;
 }
+.gal-archive.gal-date { min-width: 124px; }
+.gal-date-bar { gap: 8px; align-items: center; }
+.gal-date-bar input[type="date"] { font-size: 12px; padding: 4px 8px; }
 .ba-theme .gal-archive {
   background: #ffffff;
   color: #2d4c72;
