@@ -20,10 +20,12 @@ test("塗鴉畫布只保留在局部重繪（inpaint）模式顯示", () => {
   assert.match(genJs, /if \(F\("ctrlSketch"\)\) F\("ctrlSketch"\)\.hidden = true;/);
 });
 
-test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（RTX VSR Pro）可任意開關的有序流水線", () => {
-  assert.match(html, /id="upModelOn"/);
-  assert.match(html, /id="upSamOn"/);
-  assert.match(html, /id="upNvOn"/);
+test("放大模式提供 1. 模型放大 → 2. N 卡放大 → 3. SAM 修臉可任意開關的有序流水線", () => {
+  assert.match(html, /固定順序：1\. 模型放大 → 2\. N 卡放大 → 3\. SAM 修臉/);
+  const iModel = html.indexOf('id="upModelOn"');
+  const iNv = html.indexOf('id="upNvOn"');
+  const iSam = html.indexOf('id="upSamOn"');
+  assert.ok(iModel > 0 && iNv > iModel && iSam > iNv, "HTML 順序應為 upModelOn → upNvOn → upSamOn");
   assert.match(html, /id="upNvScale"/);
   assert.match(html, /id="upNvQuality"/);
   assert.match(html, /id="upRefineWrap" hidden/);
@@ -33,13 +35,14 @@ test("放大模式提供 1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大（
   assert.match(genJs, /if \(F\("modelBox"\)\) F\("modelBox"\)\.hidden = !showAiStack;/);
   assert.match(genJs, /setDockVisible\("lora", showAiStack\);/);
   assert.match(genJs, /setDockVisible\("sampler", showAiStack\);/);
-  assert.match(genJs, /if \(!modelOn && !samOn && !nvOn\) return toast/);
-  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise, nvCfg\)/);
-  assert.match(genJs, /nextNv: samOn \? nvCfg : null/);
+  assert.match(genJs, /if \(!modelOn && !nvOn && !samOn\) return toast/);
+  assert.match(genJs, /if \(!modelOn && !nvOn && samOn\)[\s\S]*?await play\.detailFromInput\(S\.init, "face", samDenoise\)/);
+  assert.match(genJs, /model_on: modelOn, nv_on: nvOn/);
+  assert.match(genJs, /autoDetail: samOn/);
   assert.match(html, /<details class="fold sw" id="detailBox" hidden>/);
   assert.match(genJs, /if \(F\("detailBox"\)\) F\("detailBox"\)\.hidden = true;/);
   const playJs = fs.readFileSync(path.join(root, "ui", "js", "play.js"), "utf8");
-  assert.match(playJs, /else if \(pInfo\?\.nextNv && rec\?\.mode === "detail"\)/);
+  assert.match(playJs, /detail\(rec, "face", true, denoise, pInfo\?\.sourceParams \|\| null\)/);
   const graphsRs = fs.readFileSync(path.join(root, "src-tauri", "src", "graphs.rs"), "utf8");
   assert.match(graphsRs, /"RTXVideoSuperResolution"/);
   assert.match(graphsRs, /"resize_type\.scale": nv_sc/);

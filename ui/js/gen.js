@@ -1237,7 +1237,7 @@ export function syncUpscaleUI() {
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
-  // 放大模式只保留 3 段流水線（1. 模型放大 → 2. SAM 修臉 → 3. N 卡放大）：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y 與重複的附加修臉
+  // 放大模式只保留 3 段流水線（1. 模型放大 → 2. N 卡放大 → 3. SAM 修臉）：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y 與重複的附加修臉
   const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   if (mode === "krea2_hybrid" && F("modelBox")) F("modelBox").hidden = true;
@@ -2346,24 +2346,15 @@ async function generate() {
     return toast(modeName[S.mode] + "要用 Qwen 2.1 官方 Turbo（qwen_image_2.1_turbo_int8_convrot），模型清單裡找不到", "err");
   if (S.mode === "upscale") {
     const modelOn = F("upModelOn") ? F("upModelOn").checked : true;
-    const samOn = !!F("upSamOn")?.checked;
     const nvOn = !!F("upNvOn")?.checked;
-    if (!modelOn && !samOn && !nvOn) return toast("請至少開啟「模型放大」、「SAM 修臉」或「N 卡放大」其中一項", "err");
+    const samOn = !!F("upSamOn")?.checked;
+    if (!modelOn && !nvOn && !samOn) return toast("請至少開啟「模型放大」、「N 卡放大」或「SAM 修臉」其中一項", "err");
     const samDenoise = +(F("upSamDenoise")?.value || 0.4);
-    const nvCfg = nvOn ? {
-      nv_scale: +(F("upNvScale")?.value || 2),
-      nv_quality: F("upNvQuality")?.value || "ULTRA",
-      nv_style: F("upNvStyle")?.value || "none",
-      nv_intensity: +(F("upNvIntensity")?.value ?? 1),
-      nv_local_tone: +(F("upNvLocalTone")?.value ?? 1),
-      nv_local_struct: +(F("upNvLocalStruct")?.value ?? 1),
-      nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
-    } : null;
-    if (!modelOn && samOn) {
-      await play.detailFromInput(S.init, "face", samDenoise, nvCfg);
+    if (!modelOn && !nvOn && samOn) {
+      await play.detailFromInput(S.init, "face", samDenoise);
       return;
     }
-    const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: samOn ? false : nvOn } };
+    const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: nvOn } };
     const btn = F("genBtn");
     btn.disabled = true;
     try {
@@ -2376,7 +2367,6 @@ async function generate() {
           autoDetail: samOn,
           detailDenoise: samDenoise,
           sourceParams: S.init?.params || null,
-          nextNv: samOn ? nvCfg : null,
           mode: "upscale",
         });
       }

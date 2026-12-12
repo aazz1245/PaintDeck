@@ -33,7 +33,7 @@
 - **MOSS 多圖參考（MultiRef）**：支援多參考圖角色指派、拖曳排序與原生編輯格式自動對應。
 
 ### 3. 進階後製、控制與看圖體驗
-- **3 階段可排序放大管線**：自由組合並拖曳排序 **模型放大（預設 `4x-AnimeSharp`）→ SAM 修臉 → NVIDIA DLSS5 風格放大**。
+- **3 階段放大管線**：按固定順序自由開關組合 **1. 模型放大（預設 `4x-AnimeSharp`）→ 2. NVIDIA DLSS5 風格放大（RTX VSR Pro）→ 3. SAM 修臉**。
 - **二次元專用人臉偵測 + 原生 SAM 3 精準修臉**：
   - 使用 `bbox/99coins_anime_girl_face_box.pt`（Ultralytics + `BboxDetectorSEGS`）定位動漫人臉框，再以原生 `PrimitiveBoundingBox` 餵入 `SAM3_Detect` 進行框內高精細輪廓分割（缺模型時自動平滑回退純 SAM 3 文字偵測）。
   - 修臉重繪嚴格沿用原圖實際生圖使用的模型與參數（`Krea2 Hybrid` 自動沿用後段 Turbo 模型與參數）。

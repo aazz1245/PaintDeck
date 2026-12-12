@@ -107,7 +107,7 @@ test("prepareDetailParams falls back to active model when external image has no 
 });
 
 test("gen.js preserves sourceParams handoff and toInputWithParams without breaking syncUpscaleUI", () => {
-  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise, nvCfg\);/);
+  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise\);/);
   assert.match(genJs, /sourceParams: S\.init\?\.params \|\| null,/);
   assert.match(genJs, /async function toInputWithParams\(rec\)/);
   assert.match(genJs, /if \(F\("modelBox"\)\) F\("modelBox"\)\.hidden = !showAiStack;/);
