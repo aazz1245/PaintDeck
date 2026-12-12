@@ -1792,3 +1792,48 @@ html.app .ba-theme .unit-head {
   overflow: hidden;
   word-break: break-word;
 }
+
+/* ---------- 16. 圖庫頂欄歸檔下拉（#galArchGroup / #galArchive） ---------- */
+.gal-arch-group { gap: 6px; align-items: stretch; }
+.gal-archive {
+  min-width: 148px;
+  font: 700 12.5px/1.2 var(--f-ui);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.ba-theme .gal-archive {
+  background: #ffffff;
+  color: #2d4c72;
+  border: 1.5px solid #72daff;
+  border-radius: 6px;
+  box-shadow: 0 2px 5px rgba(45, 76, 114, 0.1);
+}
+.ba-theme .gal-archive.is-filtered {
+  background: #eaf4ff;
+  border-color: #1597d5;
+  color: #1c3552;
+  box-shadow: inset 0 -2px 0 #ffd340, 0 2px 6px rgba(45, 76, 114, 0.14);
+}
+.ba-theme .gal-archive.is-trash { opacity: 0.62; }
+:root[data-theme="dark"] .ba-theme .gal-archive {
+  background: #14253a;
+  color: #eaf4ff;
+  border-color: #3a658f;
+}
+:root[data-theme="dark"] .ba-theme .gal-archive.is-filtered {
+  background: #1c3552;
+  border-color: #72daff;
+  color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ba-theme .gal-archive {
+    background: #14253a;
+    color: #eaf4ff;
+    border-color: #3a658f;
+  }
+  :root:not([data-theme="light"]) .ba-theme .gal-archive.is-filtered {
+    background: #1c3552;
+    border-color: #72daff;
+    color: #ffffff;
+  }
+}

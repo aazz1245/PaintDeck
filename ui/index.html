@@ -721,7 +721,10 @@
 <main id="page-gallery" class="page">
   <section class="panel lib screws">
   <div class="toolbar">
-    <div class="piano row" id="galFilter" role="tablist" aria-label="圖庫範圍"><button data-f="all" class="on" data-ic="slides" type="button">全部</button><button data-f="fav" data-ic="star" type="button">收藏</button><button data-f="trash" data-ic="eject" type="button">回收區<span class="cnt" id="galTrashN"></span></button></div>
+    <div class="gal-arch-group row" id="galArchGroup">
+      <select id="galArchive" class="gal-archive" aria-label="圖庫歸檔分類" title="依模型家族或放大成圖切換歸檔（預設 Newest 顯示全部最新）"><option value="newest" selected>Newest（全部）</option><option value="anima">Anima</option><option value="krea2">Krea 2</option><option value="moss">MOSS</option><option value="upscaled">放大後成圖</option></select>
+      <div class="piano row" id="galFilter" role="group" aria-label="圖庫範圍"><button data-f="fav" data-ic="star" type="button" aria-pressed="false">收藏</button><button data-f="trash" data-ic="eject" type="button" aria-pressed="false">回收區<span class="cnt" id="galTrashN"></span></button></div>
+    </div>
     <div class="scr search-scr"><span data-ic="search" class="sic"></span><input type="search" id="galQ" placeholder="搜尋提示詞、想法或種子…（按 / 跳到這裡）" aria-label="搜尋圖庫"></div>
     <button class="akey sm" id="galFiltToggle" type="button" aria-expanded="false">篩選<span class="cnt" id="galFiltN"></span></button>
     <span class="grow"></span>
@@ -732,7 +735,7 @@
   </div>
   <div class="toolbar sub-toolbar" id="galFilters" hidden>
     <select id="galMode" aria-label="模式"><option value="">所有模式</option><option value="txt2img">文生圖</option><option value="img2img">圖生圖</option><option value="inpaint">局部重繪</option><option value="multiref">多圖參考</option><option value="upscale">放大</option><option value="strip">一鍵脫衣</option><option value="sheet">四視圖編輯</option><option value="outpaint">擴圖</option><option value="detail">修細節</option><option value="diff">差分</option><option value="rembg">去背</option><option value="xy">對照表</option><option value="video">影片</option><option value="imported">其他（ComfyUI）</option></select>
-    <select id="galFamily" aria-label="模型家族"><option value="">所有家族</option><option value="anima">Anima（動漫）</option><option value="qwen21">Qwen 2.1（編輯）</option><option value="moss">MOSS-Image（文生圖繪圖）</option><option value="custom">匯入的工作流</option></select>
+    <select id="galFamily" aria-label="模型家族"><option value="">所有家族</option><option value="anima">Anima（動漫）</option><option value="krea2">Krea 2</option><option value="moss">MOSS-Image（文生圖繪圖）</option><option value="qwen21">Qwen 2.1（編輯）</option><option value="sdxl">SDXL</option><option value="custom">匯入的工作流</option></select>
     <select id="galModel" aria-label="模型"><option value="">所有模型</option></select>
     <select id="galLora" aria-label="LoRA"><option value="">所有 LoRA</option></select>
     <select id="galDate" aria-label="日期"><option value="">所有日期</option><option value="today">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option><option value="custom">自訂日期…</option></select>

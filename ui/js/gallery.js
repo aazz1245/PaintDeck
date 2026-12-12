@@ -4,7 +4,9 @@ import { app } from "./state.js";
 
 let items = [], total = 0, loaded = false, reqSeq = 0;
 let page = 1;                     // 目前第幾頁（從 1 開始）；每頁幾張看 #galPer
-let view = "all";                 // all／fav／trash
+let view = "all";                 // all／trash
+let archive = "newest";           // newest／anima／krea2／moss／upscaled
+let favOnly = false;              // 是否啟用「收藏」篩選（可單獨或與歸檔分類疊加）
 let lb = { list: [], i: 0, gal: false };  // gal：從圖庫開的，翻到頭會接著翻上／下一頁
 const sel = new Set();            // 選取的圖庫編號（換頁也留著）
 const known = new Map();          // 看過的圖的紀錄（跨頁選取時 A／B 比較要用）
@@ -12,14 +14,67 @@ let selMode = false, lastClicked = null;
 
 const F = (id) => $("#" + id);
 const FILTER_IDS = ["galMode", "galFamily", "galModel", "galLora", "galDate", "galFrom", "galTo", "galSort", "galSize", "galPer"];
+const ARCHIVE_LABELS = { newest: "Newest（全部）", anima: "Anima", krea2: "Krea 2", moss: "MOSS", upscaled: "放大後成圖" };
 const per = () => +F("galPer").value || 50;
 const pages = () => Math.max(1, Math.ceil(total / per()));
 
+export function matchesArchive(rec, arch = "newest") {
+  if (!arch || arch === "newest") return true;
+  const mode = String(rec?.mode || "");
+  const fam = String(rec?.family || rec?.params?.family || "").toLowerCase();
+  const model = String(rec?.model || rec?.params?.model || "").toLowerCase();
+  const file = String(rec?.filename || "");
+  const fileLo = file.toLowerCase();
+  if (arch === "upscaled") {
+    return mode === "upscale" || (mode === "imported" && (file.includes("放大") || fileLo.includes("upscale") || fileLo.includes("dlss")));
+  }
+  if (mode === "upscale") return false;
+  if (arch === "krea2") return fam === "krea2" || mode === "krea2_hybrid" || model.includes("krea2");
+  if (arch === "moss") return fam === "moss" || model.includes("moss");
+  if (arch === "anima") {
+    if (fam === "anima") return true;
+    return !fam && !["imported", "xy", "krea2_hybrid"].includes(mode)
+      && !model.includes("krea2") && !model.includes("moss") && !model.includes("qwen") && !model.includes("sdxl");
+  }
+  return true;
+}
+
+function syncScopeUI() {
+  const archEl = F("galArchive");
+  if (archEl) {
+    archEl.value = archive;
+    archEl.classList.toggle("is-filtered", view !== "trash" && archive !== "newest");
+    archEl.classList.toggle("is-trash", view === "trash");
+  }
+  const favBtn = $("#galFilter [data-f='fav']");
+  const trashBtn = $("#galFilter [data-f='trash']");
+  const favOn = favOnly && view !== "trash";
+  const trashOn = view === "trash";
+  if (favBtn) { favBtn.classList.toggle("on", favOn); favBtn.setAttribute("aria-pressed", String(favOn)); }
+  if (trashBtn) { trashBtn.classList.toggle("on", trashOn); trashBtn.setAttribute("aria-pressed", String(trashOn)); }
+}
+
 export function init() {
+  F("galArchive")?.addEventListener("change", () => {
+    archive = F("galArchive").value || "newest";
+    if (view === "trash") view = "all";
+    syncScopeUI();
+    clearSel();
+    reload();
+  });
   F("galFilter").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    view = b.dataset.f;
-    $$("#galFilter button").forEach((x) => x.classList.toggle("on", x === b));
+    const f = b.dataset.f;
+    if (f === "fav") {
+      if (view === "trash") { view = "all"; favOnly = true; }
+      else favOnly = !favOnly;
+    } else if (f === "trash") {
+      if (view === "trash") view = "all";
+      else { view = "trash"; favOnly = false; }
+    } else {
+      view = "all"; favOnly = false; archive = "newest";
+    }
+    syncScopeUI();
     clearSel();
     reload();
   };
@@ -39,6 +94,9 @@ export function init() {
   F("galClearF").onclick = () => {
     for (const id of ["galMode", "galFamily", "galModel", "galLora", "galDate", "galFrom", "galTo"]) F(id).value = "";
     F("galSort").value = "new"; F("galDateCustom").hidden = true; F("galQ").value = "";
+    archive = "newest"; favOnly = false;
+    if (view === "trash") view = "all";
+    syncScopeUI();
     saveFilters(); reload();
   };
   F("galRepair").onclick = async () => {
@@ -89,6 +147,7 @@ export function init() {
   initLightboxZoom();
 
   restoreFilters();
+  syncScopeUI();
   initCompare();
 }
 
@@ -125,8 +184,12 @@ function dateRange() {
 function query(offset, limit) {
   const [from, to] = dateRange();
   const qs = new URLSearchParams({ offset, limit, q: F("galQ").value.trim(), sort: F("galSort").value });
-  if (view === "fav") qs.set("fav", 1);
-  if (view === "trash") qs.set("trash", 1);
+  if (view === "trash") {
+    qs.set("trash", 1);
+  } else {
+    if (favOnly) qs.set("fav", 1);
+    if (archive && archive !== "newest") qs.set("archive", archive);
+  }
   for (const [k, id] of [["mode", "galMode"], ["family", "galFamily"], ["model", "galModel"], ["lora", "galLora"]]) if (F(id).value) qs.set(k, F(id).value);
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
@@ -186,7 +249,7 @@ export async function show() {
 export function invalidate() { loaded = false; clearSel(); }  // 恢復原廠、救回之後：下次打開圖庫重新載入
 
 export function onNewImage(rec) {
-  if (!loaded || view !== "all" || F("galQ").value || activeFilters()) return;
+  if (!loaded || view === "trash" || favOnly || F("galQ").value || activeFilters() || !matchesArchive(rec, archive)) return;
   total++;
   // 新圖在第 1 頁最前面：在第 1 頁就直接插進去，擠出這頁最後一張；在別頁只更新張數
   if (page === 1) {
@@ -275,7 +338,14 @@ function renderPager() {
 function emptyState() {
   if (view === "trash") return el("div", { class: "empty-state" }, "回收區是空的。");
   if (F("galQ").value || activeFilters()) return el("div", { class: "empty-state" }, "沒有符合條件的圖。", el("button", { class: "btn sm", onclick: () => F("galClearF").click() }, "清除篩選"));
-  if (view === "fav") return el("div", { class: "empty-state" }, "還沒有收藏的圖。在圖上按「☆ 收藏」或燈箱裡按 F。");
+  if (favOnly) {
+    const lbl = archive !== "newest" ? `「${ARCHIVE_LABELS[archive] || archive}」分類裡還沒有收藏的圖。` : "還沒有收藏的圖。在圖上按「☆ 收藏」或燈箱裡按 F。";
+    return el("div", { class: "empty-state" }, lbl);
+  }
+  if (archive !== "newest") {
+    return el("div", { class: "empty-state" }, `「${ARCHIVE_LABELS[archive] || archive}」歸檔裡目前沒有圖片。`,
+      el("button", { class: "btn sm", onclick: () => { archive = "newest"; syncScopeUI(); reload(); } }, "回到 Newest（全部）"));
+  }
   return el("div", { class: "empty-state" }, "還沒有圖片。到「生成」分頁畫第一張吧。", el("button", { class: "btn sm primary", onclick: () => app.showPage("gen") }, "去生成"));
 }
 
@@ -381,7 +451,7 @@ async function batch(act) {
     if (act === "fav" || act === "unfav") {
       for (const x of known.values()) if (sel.has(x.id)) x.fav = act === "fav" ? 1 : 0;
       $$("#galGrid .g").forEach((t) => { if (sel.has(+t.dataset.id)) t.querySelector(".fav").hidden = act !== "fav"; });
-      if (view === "fav" && act === "unfav") removeTiles(ids);
+      if (favOnly && view !== "trash" && act === "unfav") removeTiles(ids);
     } else {
       removeTiles(done);
       if (act === "trash") (await import("./gen.js")).forget(done);

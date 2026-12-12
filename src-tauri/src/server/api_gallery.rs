@@ -138,6 +138,7 @@ pub async fn gallery(
         offset: qint(&q, "offset", 0)?,
         limit: qint(&q, "limit", 60)?.clamp(1, 500),  // 負數在 SQLite 等於不限筆數
         fav: q.get("fav").map(String::as_str) == Some("1"),
+        archive: qtext(&q, "archive"),
         mode: qtext(&q, "mode"),
         q: qtext(&q, "q"),
         trash: q.get("trash").map(String::as_str) == Some("1"),

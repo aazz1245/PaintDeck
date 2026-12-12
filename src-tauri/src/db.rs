@@ -90,12 +90,13 @@ fn lib_row(mut r: Row) -> Row {
 const COLS: &str = "id, filename, subfolder, mode, prompt, idea, seed, width, height, created, fav, trashed, \
                     json_extract(params, '$.model') AS model, json_extract(params, '$.family') AS family";
 
-/// 圖庫查詢條件；date_from／date_to 是 Unix 秒數；sort：new／old／fav
+/// 圖庫查詢條件；date_from／date_to 是 Unix 秒數；sort：new／old／fav；archive：newest／anima／krea2／moss／upscaled
 #[derive(Debug, Clone)]
 pub struct GalleryQuery {
     pub offset: i64,
     pub limit: i64,
     pub fav: bool,
+    pub archive: Option<String>,
     pub mode: Option<String>,
     pub q: Option<String>,
     pub trash: bool,
@@ -113,6 +114,7 @@ impl Default for GalleryQuery {
             offset: 0,
             limit: 60,
             fav: false,
+            archive: None,
             mode: None,
             q: None,
             trash: false,
@@ -464,6 +466,48 @@ impl Db {
         let text = |s: &Option<String>| s.clone().filter(|x| !x.is_empty());
         if g.fav {
             wh.push("fav=1");
+        }
+        if !g.trash {
+            if let Some(arch) = text(&g.archive) {
+                match arch.as_str() {
+                    "anima" => wh.push(
+                        "(COALESCE(mode, '') != 'upscale' AND (\
+                           json_extract(params, '$.family') = 'anima' \
+                           OR (\
+                             COALESCE(mode, '') NOT IN ('imported', 'xy', 'krea2_hybrid') \
+                             AND COALESCE(json_extract(params, '$.family'), '') = '' \
+                             AND LOWER(COALESCE(json_extract(params, '$.model'), '')) NOT LIKE '%krea2%' \
+                             AND LOWER(COALESCE(json_extract(params, '$.model'), '')) NOT LIKE '%moss%' \
+                             AND LOWER(COALESCE(json_extract(params, '$.model'), '')) NOT LIKE '%qwen%' \
+                             AND LOWER(COALESCE(json_extract(params, '$.model'), '')) NOT LIKE '%sdxl%'\
+                           )\
+                         ))",
+                    ),
+                    "krea2" => wh.push(
+                        "(COALESCE(mode, '') != 'upscale' AND (\
+                           json_extract(params, '$.family') = 'krea2' \
+                           OR mode = 'krea2_hybrid' \
+                           OR LOWER(COALESCE(json_extract(params, '$.model'), '')) LIKE '%krea2%'\
+                         ))",
+                    ),
+                    "moss" => wh.push(
+                        "(COALESCE(mode, '') != 'upscale' AND (\
+                           json_extract(params, '$.family') = 'moss' \
+                           OR LOWER(COALESCE(json_extract(params, '$.model'), '')) LIKE '%moss%'\
+                         ))",
+                    ),
+                    "upscaled" => wh.push(
+                        "(mode = 'upscale' OR (\
+                           mode = 'imported' AND (\
+                             filename LIKE '%放大%' \
+                             OR LOWER(filename) LIKE '%upscale%' \
+                             OR LOWER(filename) LIKE '%dlss%'\
+                           )\
+                         ))",
+                    ),
+                    _ => {} // newest 或未識別值＝不過濾，顯示全部
+                }
+            }
         }
         if let Some(m) = text(&g.mode) {
             wh.push("mode=?");
@@ -882,6 +926,64 @@ mod tests {
         assert_ne!(db.lib_import(&imp, None).unwrap(), id);
         assert_eq!(db.lib_rename_folder("光影", "燈光").unwrap(), 1);
         assert_eq!(db.lib_item(id).unwrap().unwrap()["folder"], json!("燈光"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gallery_archive_filters() {
+        let dir = std::env::temp_dir().join(format!("anima_gal_arch_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+
+        let add = |file: &str, mode: &str, params: Value| -> i64 {
+            db.add_image(file, "AnimaWeb", "output", &json!({"mode": mode, "prompt": file}), &params, None).unwrap()
+        };
+        let id_anima = add("a1.png", "txt2img", json!({"family": "anima", "model": "anima_baseV10.safetensors"}));
+        let id_anima_legacy = add("a2.png", "txt2img", json!({"model": "silvermoonmixAnimaEvolved_v2329B_bf16.safetensors"}));
+        let id_krea = add("k1.png", "txt2img", json!({"family": "krea2", "model": "krea2_turbo_fp8_scaled.safetensors"}));
+        let id_krea_hyb = add("k2.png", "krea2_hybrid", json!({"family": "krea2", "model": "krea2_anime_tuned_turbo_fp8_scaled.safetensors"}));
+        let id_moss = add("m1.png", "detail", json!({"family": "moss", "model": "OneObsession_MOSS_BASE_v1-INT8.safetensors"}));
+        let id_up_anima = add("u1.png", "upscale", json!({"family": "anima", "model": "FlanimeAnima_v20.safetensors"}));
+        let id_up_imp = add("997883_N卡放大_00001_.png", "imported", json!({}));
+        let id_other_imp = add("立繪.png", "imported", json!({}));
+        db.run("UPDATE images SET fav=1 WHERE id IN (?, ?)", params![id_krea, id_up_anima]).unwrap();
+
+        let ids_of = |archive: Option<&str>, fav: bool| -> HashSet<i64> {
+            let g = GalleryQuery {
+                archive: archive.map(str::to_string),
+                fav,
+                ..Default::default()
+            };
+            let (total, rows) = db.gallery(&g).unwrap();
+            assert_eq!(total as usize, rows.len());
+            rows.into_iter().map(|r| r["id"].as_i64().unwrap()).collect()
+        };
+
+        // newest / None：全部 8 張
+        let all = ids_of(Some("newest"), false);
+        assert_eq!(all.len(), 8);
+        assert_eq!(ids_of(None, false), all);
+
+        // anima：包含顯式 anima 與舊版無 family 的 txt2img，排除 upscale 與 imported
+        assert_eq!(ids_of(Some("anima"), false), HashSet::from([id_anima, id_anima_legacy]));
+
+        // krea2：包含單模型與 hybrid，排除 upscale
+        assert_eq!(ids_of(Some("krea2"), false), HashSet::from([id_krea, id_krea_hyb]));
+        // 收藏疊加在 krea2 下只回傳 krea2 的收藏
+        assert_eq!(ids_of(Some("krea2"), true), HashSet::from([id_krea]));
+
+        // moss
+        assert_eq!(ids_of(Some("moss"), false), HashSet::from([id_moss]));
+
+        // upscaled：包含 mode='upscale' 與歷史 *_N卡放大_*，不含一般立繪 imported
+        assert_eq!(ids_of(Some("upscaled"), false), HashSet::from([id_up_anima, id_up_imp]));
+        assert!(!ids_of(Some("upscaled"), false).contains(&id_other_imp));
+        // 收藏疊加在 upscaled 下只回傳放大成圖的收藏
+        assert_eq!(ids_of(Some("upscaled"), true), HashSet::from([id_up_anima]));
+
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
