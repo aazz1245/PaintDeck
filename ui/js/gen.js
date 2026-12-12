@@ -2008,6 +2008,7 @@ export function applyModeForm(f) {
     if (!e) continue;
     if (e.type === "checkbox") e.checked = !!f[id];
     else if (e.tagName === "SELECT" && f[id] !== "" && f[id] != null && ![...e.options].some((o) => o.value === String(f[id]))) pendingSel[id] = f[id];
+    else if (e.tagName === "SELECT" && (f[id] === "" || f[id] == null) && e.options.length > 0 && ![...e.options].some((o) => o.value === "")) { delete pendingSel[id]; }
     else { e.value = f[id]; delete pendingSel[id]; }
   }
   if (!("promptPrefix" in f) && F("promptPrefix")) F("promptPrefix").value = "";

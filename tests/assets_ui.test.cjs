@@ -137,3 +137,17 @@ test('圖庫「存為提示詞片段」自動帶入圖片提示詞並以該圖�
   assert.equal(saved[0][1].image_id, 42);
   assert.deepEqual([...saved[0][1].tags], ['收藏', '常用']);
 });
+
+test('assetdrawer.js 維持匯出 appendTo（供導演台、漫畫、H3、助手等頁面初始化使用）', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'js', 'assetdrawer.js'), 'utf8');
+  assert.match(src, /export function appendTo\(ta\)/);
+  const start = src.indexOf('export function appendTo');
+  const ctx = { Event: function (type, opts) { this.type = type; this.opts = opts; } };
+  vm.runInNewContext(src.slice(start).replace('export ', ''), ctx);
+  let fired = 0;
+  const ta = { value: 'hello  ', dispatchEvent() { fired++; } };
+  const fn = ctx.appendTo(ta);
+  fn('world');
+  assert.equal(ta.value, 'hello\nworld');
+  assert.equal(fired, 1);
+});

@@ -7,6 +7,7 @@ const drawers = [];
 const isOpen = () => store.get("assetDrawer", false);
 
 export function mount(box, ctx) {
+  if (!box) return { refresh: () => {}, paint: () => {} };
   const d = { box, ctx, folder: null, tags: new Set(), q: "", items: [] };
   drawers.push(d);
   document.addEventListener("assets-updated", () => paint(d));
@@ -163,4 +164,14 @@ function use(d, it) {
     toast(`已加入「${it.name}」`, "ok");
   }
   refreshCards(d);
+}
+
+/** 一般文字框：接在最後（換一行），並觸發 input 讓各頁照常存檔 */
+export function appendTo(ta) {
+  return (text) => {
+    if (!ta) return;
+    const cur = String(ta.value || "").replace(/\s+$/, "");
+    ta.value = cur ? `${cur}\n${text}` : text;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  };
 }
