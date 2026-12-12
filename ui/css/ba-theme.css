@@ -1737,3 +1737,58 @@ html.app .ba-theme .unit-head {
   .ba-theme .unit { padding: 0 6px 8px; }
   .ba-theme .ba-brand-title { height: 32px; max-width: 170px; }
 }
+
+/* ---------- 15. 提示詞片段庫（重構後 #page-assets 與片段抽屜） ---------- */
+.as-kinds { display: flex; flex-direction: column; gap: 6px; }
+.as-folder-bar, .as-tag-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.as-tag-bar { padding-top: 4px; border-top: 1px dashed var(--ba-line, rgba(128, 128, 128, 0.25)); }
+.as-card .ph.as-txt-ph {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 8px;
+  background: var(--screen);
+  color: var(--ph-green);
+  text-align: left;
+  overflow: hidden;
+}
+.as-card .ph.as-txt-ph .as-pv {
+  font: 11.5px/1.45 var(--f-data);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.as-thumb-row { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; align-items: start; }
+.as-thumb-box {
+  position: relative;
+  width: 116px;
+  aspect-ratio: 3 / 4;
+  border-radius: 7px;
+  border: 1.5px dashed var(--ba-line-strong, #a7c5da);
+  background: var(--field);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 6px;
+  overflow: hidden;
+}
+.as-thumb-box.over { border-color: #1597d5; box-shadow: 0 0 0 2px rgba(114, 218, 255, 0.45); }
+.as-thumb-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.as-thumb-acts { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.as-quick-tags { gap: 4px; align-items: center; }
+.as-quick-tags:empty { display: none; }
+.as-text-wrap { display: flex; flex-direction: column; gap: 5px; }
+.as-text-wrap textarea { font: 12.5px/1.55 var(--f-data); min-height: 140px; }
+.adr-card .adr-ph.adr-txt-ph {
+  display: flex;
+  align-items: flex-start;
+  padding: 5px;
+  text-align: left;
+  font: 10px/1.3 var(--f-data);
+  color: var(--ph-green);
+  background: var(--screen);
+  overflow: hidden;
+  word-break: break-word;
+}

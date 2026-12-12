@@ -1,26 +1,13 @@
-// 資產抽屜：生成、導演分鏡、H3 影片台、漫畫、助手共用。點一個資產 → 後端照目前的模型轉換（/api/assets/{id}/apply）→ 插文字、放圖。
-// mount(box, ctx)：ctx = { family(), hint?, insert(text), images?: { base?(r), control?(r), ref?: {add(r), count(), max, has?(name), tag?(n)}, place?(it, p, toInput) }, lock?(chip), claim?(it, p) }。
-// claim：頁面自己收下這個資產（漫畫台把角色做成角色卡），回 true 就不插字。
-// ref.tag：提示詞裡怎麼寫第 n 張（預設 <imageN>）；place：頁面自己放（H3 素材板）。
-// lock：鎖定設定表的角色不插字，交給頁面做成標籤（生成頁，見 lockedchips.js）；chip = {id, name, zh, en, tags, refs}。
-// r 是 /api/to_input 的 {name, width, height}；ref.add 回傳加入後的 1 起算編號，放不下回 null。
-import { api, el, toast, store } from "./util.js";
+// 提示詞片段抽屜：生成、導演分鏡、H3 影片台、漫畫、助手共用。
+// 展開即一級直顯全部片段分類（資料夾）＋標籤多選交集篩選，點擊卡片即時加入／移出提示詞。
+import { el, toast, store } from "./util.js";
 import * as assets from "./assets.js";
 
-/** 小抄：每個模型吃得下什麼（設計文件 4.5） */
-const HINT = {
-  anima: "Anima：插 tag＋一句外觀英文；有圖可以選當圖生圖底圖或構圖控制（各 1 張）",
-  qwen21: "Qwen 2.1：外觀文字＋參考圖最多 10 張（4 張以內細節最好），提示詞會自動寫上第幾張圖",
-  moss: "MOSS：只吃文字，圖不會送",
-  h3: "H3：圖放進素材板（同一個角色的圖算同一個人）、音檔放聲音格，外觀和聲音寫進點子",
-  agent: "助手：圖放進附圖，外觀文字寫進句子",
-  comic: "漫畫：角色變成角色卡（外貌、參考圖、綁的 LoRA）；其他資產插外觀文字",
-};
 const drawers = [];
 const isOpen = () => store.get("assetDrawer", false);
 
 export function mount(box, ctx) {
-  const d = { box, ctx, kind: "all", snippetFolder: null, tags: new Set(), q: "", menu: null, items: [] };
+  const d = { box, ctx, folder: null, tags: new Set(), q: "", items: [] };
   drawers.push(d);
   document.addEventListener("assets-updated", () => paint(d));
   box.classList.add("adr");
@@ -39,72 +26,52 @@ function refreshCards(d) {
   cardsEl.scrollTop = top;
 }
 
-/** 收起／打開：每一頁的抽屜一起 */
 function toggle() {
   store.set("assetDrawer", !isOpen());
   for (const d of drawers) paint(d);
 }
 
+const inView = (it, d) => d.folder === null || (it.folder || "") === d.folder;
+
 async function paint(d) {
   const open = isOpen();
-  const fam = d.ctx.family();
   const head = el("div", { class: "row adr-head" },
-    el("button", { class: "akey sm", type: "button", "aria-expanded": String(open), onclick: toggle }, open ? "▾ " : "▸ ", "資產"),
-    el("span", { class: "muted sm adr-hint" }, HINT[fam] || "這個模型只插文字"));
+    el("button", { class: "akey sm", type: "button", "aria-expanded": String(open), onclick: toggle }, open ? "▾ " : "▸ ", "片段庫"),
+    el("span", { class: "muted sm adr-hint" }, "點擊卡片即可加入／移出提示詞"));
   if (!open) return d.box.replaceChildren(head);
+
   let items = [];
   try { items = await assets.list(); } catch { /* list() 自己會報錯 */ }
+  items = (Array.isArray(items) ? items : []).filter((x) => x && x.kind === "snippet");
   d.items = items;
 
   if (!d.tags) d.tags = new Set();
-  const categories = assets.categoryList();
-  if (d.kind !== "all" && !categories.some((c) => c.id === d.kind)) {
-    d.kind = "all";
-    d.snippetFolder = null;
-    d.tags.clear();
-  }
-  const countOf = (k) => items.filter((x) => assets.inCategory(x, k)).length;
+  const folders = assets.orderedFolders();
+  const countFolder = (f) => f === null ? items.length : items.filter((x) => (x.folder || "") === f).length;
+  const unfiledCnt = countFolder("");
+  if (d.folder && !folders.includes(d.folder)) { d.folder = null; d.tags.clear(); }
+  if (d.folder === "" && !unfiledCnt) { d.folder = null; d.tags.clear(); }
 
-  const search = el("input", { type: "search", class: "adr-q", placeholder: "搜尋…", value: d.q, "aria-label": "搜尋資產" });
+  const folderKeys = [null, ...(unfiledCnt ? [""] : []), ...folders];
+  const search = el("input", { type: "search", class: "adr-q", placeholder: "搜尋片段…", value: d.q, "aria-label": "搜尋提示詞片段" });
   search.oninput = () => { d.q = search.value; paintCards(d, cards, items); };
 
   const kindsBox = el("div", { class: "row wrap adr-kinds" },
-    ...[["all", "全部"], ...categories.map((c) => [c.id, c.name])].map(([k, name]) => el("button", {
-      class: "chip" + (d.kind === k ? " on" : ""),
+    ...folderKeys.map((f) => el("button", {
+      class: "chip" + (d.folder === f ? " on" : ""),
       type: "button",
-      onclick: () => { d.kind = k; d.snippetFolder = null; d.tags.clear(); return paint(d); }
-    }, name + (k === "all" ? "" : " " + countOf(k)))),
+      onclick: () => { d.folder = f; d.tags.clear(); return paint(d); },
+    }, (f === null ? "全部" : assets.folderLabel(f)) + ` ${countFolder(f)}`)),
     search,
-    el("button", { class: "akey sm", type: "button", title: "重新讀資產庫", onclick: async () => { await assets.load(); paint(d); } }, "↻")
+    el("button", { class: "akey sm", type: "button", title: "重新讀片段庫", onclick: async () => { await assets.load(); paint(d); } }, "↻")
   );
 
-  let subRow = "";
-  if (assets.backendKind(d.kind) === "snippet") {
-    const snippetItems = items.filter((x) => assets.inCategory(x, d.kind));
-    const countFolder = (f) => f === null ? snippetItems.length : snippetItems.filter((x) => (x.folder || "") === f).length;
-    const known = assets.SNIPPET_FOLDERS.map(([key]) => key);
-    const found = new Set(assets.folderNames());
-    if (d.snippetFolder && !found.has(d.snippetFolder)) d.snippetFolder = null;
-    const folders = [null, ...(countFolder("") ? [""] : []), ...known.filter((f) => found.has(f)), ...[...found].filter((f) => !known.includes(f))];
-    subRow = el("div", { class: "row wrap adr-subkinds gap", style: "width: 100%; margin-top: 4px; padding: 2px 4px; background: rgba(0,0,0,0.05); border-radius: 4px; align-items: center;" },
-      el("span", { class: "muted sm", style: "font-size: 11px;" }, "子选项："),
-      ...folders.map((f) => el("button", {
-        class: "chip sm" + (d.snippetFolder === f ? " on" : ""),
-        type: "button",
-        onclick: () => { d.snippetFolder = f; d.tags.clear(); return paint(d); }
-      }, (f === null ? "全部片段" : assets.folderLabel(f)) + ` ${countFolder(f)}`))
-    );
-  }
-
-  // 標籤多選篩選列（範圍逐漸縮小）
+  // 標籤多選交集篩選列
   const inCat = items.filter((x) => inView(x, d));
   const allCatTags = new Set();
-  for (const it of inCat) {
-    for (const t of it.tags || []) if (!categories.some((c) => c.kind === it.kind && c.tag === t)) allCatTags.add(t);
-  }
-  for (const t of d.tags) if (!allCatTags.has(t)) d.tags.delete(t);
+  for (const it of inCat) for (const t of it.tags || []) allCatTags.add(t);
+  for (const t of [...d.tags]) if (!allCatTags.has(t)) d.tags.delete(t);
 
-  // 計算每個標籤在當前交集條件下的符合筆數
   const tagCounts = new Map();
   for (const t of allCatTags) {
     let cnt = 0;
@@ -112,21 +79,11 @@ async function paint(d) {
       const itTags = it.tags || [];
       const testSet = new Set(d.tags);
       testSet.add(t);
-      if (Array.from(testSet).every((req) => itTags.includes(req))) {
-        cnt++;
-      }
+      if ([...testSet].every((req) => itTags.includes(req))) cnt++;
     }
     tagCounts.set(t, cnt);
   }
-
-  const priority = ["收藏", "SSS", "常用", "画师串"];
-  const sortedTags = [...tagCounts.entries()].sort(([a, ca], [b, cb]) => {
-    const ia = priority.indexOf(a), ib = priority.indexOf(b);
-    if (ia !== -1 && ib !== -1) return ia - ib;
-    if (ia !== -1) return -1;
-    if (ib !== -1) return 1;
-    return cb - ca || a.localeCompare(b);
-  });
+  const sortedTags = assets.sortTags(tagCounts);
 
   const tagRow = el("div", { class: "row wrap adr-tags" });
   if (sortedTags.length) {
@@ -134,19 +91,19 @@ async function paint(d) {
     tagRow.append(el("button", {
       class: "chip sm" + (!d.tags.size ? " on" : ""),
       type: "button",
-      onclick: () => { d.tags.clear(); paint(d); }
+      onclick: () => { d.tags.clear(); paint(d); },
     }, "全部"));
     for (const [t, cnt] of sortedTags) {
       const on = d.tags.has(t);
       tagRow.append(el("button", {
         class: "chip sm" + (on ? " on" : "") + (!on && cnt === 0 ? " dim" : ""),
         type: "button",
-        title: on ? `點擊取消 #${t}` : cnt === 0 ? `無交集（0 筆）` : `點擊增加 #${t} 進行交集篩選`,
+        title: on ? `點擊取消 #${t}` : cnt === 0 ? "無交集（0 筆）" : `點擊增加 #${t} 進行交集篩選`,
         onclick: () => {
           if (on) d.tags.delete(t);
           else d.tags.add(t);
           paint(d);
-        }
+        },
       }, `#${t} ${on ? "✓" : cnt}`));
     }
     if (d.tags.size > 0) {
@@ -154,7 +111,7 @@ async function paint(d) {
         class: "akey sm",
         type: "button",
         title: "清除全部選中的標籤",
-        onclick: () => { d.tags.clear(); paint(d); }
+        onclick: () => { d.tags.clear(); paint(d); },
       }, `✕ 清除 (${d.tags.size})`));
     }
   }
@@ -163,131 +120,47 @@ async function paint(d) {
   d.box.replaceChildren(
     head,
     kindsBox,
-    subRow || "",
     sortedTags.length ? tagRow : "",
-    cards,
-    d.menu || ""
+    cards
   );
   paintCards(d, cards, items);
 }
 
-const inView = (it, d) => assets.inCategory(it, d.kind)
-  && (assets.backendKind(d.kind) !== "snippet" || d.snippetFolder === null || (it.folder || "") === d.snippetFolder);
-
 function paintCards(d, box, items, shown) {
   const q = d.q.trim().toLowerCase();
-  const matchQ = (x) => !q || [x.name, ...(x.tags || []), x.data?.look_zh, x.data?.look_en, x.data?.text].join("\n").toLowerCase().includes(q);
-  const matchTags = (x) => !d.tags?.size || Array.from(d.tags).every((t) => (x.tags || []).includes(t));
+  const matchQ = (x) => !q || [x.name, x.folder, ...(x.tags || []), x.note, x.data?.text].join("\n").toLowerCase().includes(q);
+  const matchTags = (x) => !d.tags?.size || [...d.tags].every((t) => (x.tags || []).includes(t));
 
-  shown = shown || items.filter((x) => inView(x, d) && matchQ(x) && matchTags(x));
+  shown = shown || items
+    .filter((x) => inView(x, d) && matchQ(x) && matchTags(x))
+    .sort((a, b) => (Number(!!b.fav) - Number(!!a.fav)) || ((b.updated || 0) - (a.updated || 0)));
+
   box.replaceChildren(...shown.map((it) => {
-    const pText = it.data?.text || it.data?.look_en || "";
-    const active = !!((pText && d.ctx.has && d.ctx.has(pText)) || (d.ctx.isLocked && d.ctx.isLocked(it.id)));
+    const pText = (it.data?.text || "").trim();
+    const active = !!(pText && d.ctx.has && d.ctx.has(pText));
     return el("button", {
       class: "adr-card" + (active ? " on" : ""),
       type: "button",
-      title: (active ? "【已加入提示詞，點擊取消】\n" : "【點擊加入提示詞】\n") + (it.data?.look_zh || it.data?.look_en || it.data?.text || it.name || ""),
-      onclick: () => use(d, it)
+      title: (active ? "【已加入提示詞，點擊取消】\n" : "【點擊加入提示詞】\n") + (pText || it.name || ""),
+      onclick: () => use(d, it),
     },
-      it.has_thumb ? el("img", { src: `/api/lib/${it.id}/thumb?v=${Math.round(it.updated || 0)}`, alt: "", loading: "lazy" }) : el("span", { class: "adr-ph" }, assets.KIND_NAME[it.kind] || it.kind),
-      el("span", { class: "adr-name", title: it.name }, it.name)
-    );
+    it.has_thumb
+      ? el("img", { src: `/api/lib/${it.id}/thumb?v=${Math.round(it.updated || 0)}`, alt: "", loading: "lazy" })
+      : el("span", { class: "adr-ph adr-txt-ph" }, pText.slice(0, 60) || it.name),
+    el("span", { class: "adr-name", title: it.name }, (it.fav ? "★ " : "") + it.name));
   }));
-  if (!shown.length) box.append(el("span", { class: "muted sm" }, "沒有符合條件的資產"));
+  if (!shown.length) box.append(el("span", { class: "muted sm" }, "沒有符合條件的提示詞片段"));
 }
 
-const toInput = (it, file) => api(`/api/assets/${it.id}/to_input`, { json: { file } });
-
-/** 點一個資產：插文字；照模型放圖 */
-async function use(d, it) {
-  const fam = d.ctx.family();
-  // 同一頁連點多個資產時，圖片與提示詞依點擊順序一起加入。
-  d.pending = (d.pending || Promise.resolve()).then(() => apply(d, it, fam)).catch((e) => toast(e.message, "err"));
-  return d.pending;
-}
-
-async function apply(d, it, fam) {
-  if (d.ctx.family() !== fam) return;
-  let p;
-  try { p = await api(`/api/assets/${it.id}/apply`, { json: { family: fam } }); } catch (e) { return toast(e.message, "err"); }
-  if (d.ctx.family() !== fam) return;
-  if (fam !== "qwen21") for (const w of p.warn || []) toast(w, "err");
-  const imgs = d.ctx.images || {};
-  let text = p.text || "";
-  const added = [];  // 這次放進多圖參考的檔名（鎖定標籤送出時照目前順序換成 <imageN>）
-  try {
-    if ((fam === "qwen21" || fam === "agent") && imgs.ref && p.images.length) {
-      const max = imgs.ref.max || 10;
-      const room = Math.max(0, max - imgs.ref.count());
-      const ready = [];
-      for (const f of p.images.slice(0, room)) {
-        try { ready.push(await toInput(it, f)); } catch (e) { toast(e.message, "err"); }
-        if (d.ctx.family() !== fam) return;
-      }
-      // 複製期間使用者仍可改參考圖；等全部複製完再同步加入、取得實際編號及插文字。
-      const tags = [];
-      for (const r of ready) {
-        // 鎖定角色再點一次：已經在參考圖裡的同一張不重複放，照樣記給標籤
-        if (p.locked && d.ctx.lock && imgs.ref.has?.(r.name)) { added.push(r.name); continue; }
-        if (imgs.ref.count() >= max) break;
-        const n = imgs.ref.add(r);
-        if (n) { tags.push(imgs.ref.tag ? imgs.ref.tag(n) : `<image${n}>`); added.push(r.name); }
-      }
-      if (p.images.length > room || added.length < ready.length || (p.warn || []).some((w) => w.includes("10"))) toast(`參考圖最多 ${max} 張`, "err");
-      if (tags.length && imgs.ref.count() > 4) toast(`目前有 ${imgs.ref.count()} 張參考圖，4 張以內細節最好`, "err");
-      if (tags.length) text = `${it.name}（${tags.join(imgs.ref.tag ? "、" : "")}）${text ? "：" + text : ""}`;
-    }
-  } catch (e) { toast(e.message, "err"); }
-  if (fam === "h3" && (p.voice || p.lang)) {
-    const voice = `「${it.name}」聲音：${p.voice || "—"}；語言：${p.lang || "—"}`;
-    text = [text, voice].filter(Boolean).join("\n");
+function use(d, it) {
+  const text = (it.data?.text || "").trim();
+  if (!text) return toast(`片段「${it.name}」沒有提示詞內容`, "err");
+  if (d.ctx.toggle) {
+    const added = d.ctx.toggle(text);
+    toast(added ? `已加入「${it.name}」` : `已從提示詞移除「${it.name}」`, "ok");
+  } else if (d.ctx.insert) {
+    d.ctx.insert(text);
+    toast(`已加入「${it.name}」`, "ok");
   }
-  if (d.ctx.claim?.(it, p)) return;
-  const locked = !!(p.locked && d.ctx.lock);
-  let didAdd = false;
-  if (locked) {
-    if (d.ctx.isLocked && d.ctx.isLocked(it.id)) {
-      if (d.ctx.unlock) d.ctx.unlock(it.id);
-      toast(`已解除鎖定「${it.name}」`, "ok");
-    } else {
-      d.ctx.lock({ id: it.id, name: it.name, zh: p.spec?.zh || "", en: p.spec?.en || "", tags: p.spec?.tags || "", refs: added });
-      toast(`「${it.name}」的設定表鎖在提示詞最前面（送出時才接上）`, "ok");
-      didAdd = true;
-    }
-  } else if (text) {
-    if (d.ctx.toggle) {
-      didAdd = d.ctx.toggle(text);
-      toast(didAdd ? `已加入「${it.name}」` : `已從提示詞移除「${it.name}」`, "ok");
-    } else {
-      d.ctx.insert(text);
-      toast(`已插入「${it.name}」`, "ok");
-      didAdd = true;
-    }
-  }
-  if (imgs.place) await imgs.place(it, p, (f) => toInput(it, f));
-  if (didAdd && fam === "anima" && p.images.length && (imgs.base || imgs.control)) {
-    d.menu = el("div", { class: "row wrap adr-menu" },
-      el("span", { class: "sm" }, `「${it.name}」有圖：`),
-      imgs.base ? el("button", { class: "akey sm", type: "button", onclick: () => putImage(d, it, p.images[0], imgs.base) }, "當圖生圖底圖") : null,
-      imgs.control ? el("button", { class: "akey sm", type: "button", onclick: () => putImage(d, it, p.images[0], imgs.control) }, "當構圖控制") : null,
-      el("button", { class: "akey sm", type: "button", onclick: () => { d.menu = null; paint(d); } }, "不用圖"));
-    paint(d);
-  } else {
-    refreshCards(d);
-  }
-}
-
-async function putImage(d, it, file, put) {
-  d.menu = null;
-  paint(d);
-  try { put(await toInput(it, file)); toast(`「${it.name}」的圖放好了`, "ok"); } catch (e) { toast(e.message, "err"); }
-}
-
-/** 一般文字框：接在最後（換一行），並觸發 input 讓各頁照常存檔 */
-export function appendTo(ta) {
-  return (text) => {
-    const cur = ta.value.replace(/\s+$/, "");
-    ta.value = cur ? `${cur}\n${text}` : text;
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
-  };
+  refreshCards(d);
 }

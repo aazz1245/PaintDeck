@@ -182,7 +182,7 @@ mountDock($("#page-gen"), {
     const c = cols(host);
     mountDock($(host), { name, inset: true, main: c[mainAt], panels: panels.map((p) => ({ ...p, el: c[p.at] })), sizes: { top: 220, left: 380, right: 340, bottom: 260, ...sizes } });
   };
-  dockCols("assets", "#page-assets .as-wrap", 0, [{ id: "edit", title: "編輯資產", zone: "right", at: 1, min: 360 }], { right: 420 });
+  dockCols("assets", "#page-assets .as-wrap", 0, [{ id: "edit", title: "編輯片段", zone: "right", at: 1, min: 360 }], { right: 440 });
   dockCols("director", "#page-director section[data-tab=plan] > .dir-cols", 1, [{ id: "story", title: "劇情與設定", zone: "left", at: 0, min: 300 }], { left: 400 });
   dockCols("frames", "#frCols", 0, [{ id: "frames", title: "全部的幀", zone: "right", at: 1 }], { right: 420 });
   dockCols("h3", "#h3Work", 1, [{ id: "start", title: "起手式與素材", zone: "left", at: 0, min: 300 }, { id: "shoot", title: "開拍與成品", zone: "right", at: 2, min: 280 }], { left: 360, right: 330 });

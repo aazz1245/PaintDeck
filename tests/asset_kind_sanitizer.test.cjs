@@ -1,4 +1,5 @@
 // node --test tests/asset_kind_sanitizer.test.cjs
+// 驗證重構後的「提示詞片段庫」：僅保留 snippet，徹底移除 9 個無用大類，資料夾即為一級分類
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,12 +8,17 @@ const vm = require('node:vm');
 
 function element(tag, attrs = {}, ...children) {
   return Object.assign({
-    tag, value: '', checked: false, disabled: false, children, hidden: false,
-    classList: { add() {}, toggle() {} }, focus() {}, remove() {},
-    append(...kids) { this.children.push(...kids); },
-    replaceChildren(...kids) { this.children = kids; },
+    tag, value: '', checked: false, disabled: false, children: children.filter((c) => c != null), hidden: false,
+    classList: { add() {}, toggle() {} }, focus() {}, remove() {}, removeAttribute() {},
+    setAttribute() {},
+    append(...kids) { this.children.push(...kids.filter((c) => c != null)); },
+    replaceChildren(...kids) { this.children = kids.filter((c) => c != null); },
     addEventListener() {}, dispatchEvent() {}, querySelectorAll() { return []; },
   }, attrs);
+}
+
+function walk(root) {
+  return (root.children || []).flatMap((c) => c && typeof c === 'object' ? [c, ...walk(c)] : []);
 }
 
 function moduleContext(file, globals, exposed) {
@@ -23,112 +29,68 @@ function moduleContext(file, globals, exposed) {
   return context.subject;
 }
 
-test('assets.js: KINDS 僅包含 10 種標準資產類型，少女/蘿莉等為 SNIPPET_FOLDERS（片段子選項）', () => {
-  const sub = moduleContext('assets.js', {
-    api: () => {}, el: element, $: () => element('div'), $$: () => [], toast: () => {},
-    library: {}, document: { getElementById: () => element('div'), addEventListener() {}, body: element('body') },
-  }, 'KINDS, SNIPPET_FOLDERS, VALID_BACKEND_KINDS, VALID_MEDIA_KINDS');
-
-  const kindsKeys = sub.KINDS.map(([k]) => k).sort();
-  const expectedKinds = ['char', 'frame', 'fx', 'outfit', 'prop', 'scene', 'set', 'shot', 'snippet', 'sound'].sort();
-  assert.equal(JSON.stringify(kindsKeys), JSON.stringify(expectedKinds), '頂層 KINDS 應純粹為 10 種資產類型');
-
-  const snippetFolderKeys = sub.SNIPPET_FOLDERS.map(([k]) => k);
-  assert.ok(snippetFolderKeys.includes('少女'));
-  assert.ok(snippetFolderKeys.includes('萝莉'));
-  assert.ok(snippetFolderKeys.includes('假小子'));
-  assert.ok(snippetFolderKeys.includes('肉感'));
-  assert.ok(snippetFolderKeys.includes('厚涂'));
-  assert.ok(snippetFolderKeys.includes('强烈质感设计'));
-  assert.ok(snippetFolderKeys.includes('后缀'));
-  assert.ok(snippetFolderKeys.includes('anima'));
-});
-
-test('assets.js: 提示詞片段（snippet）點選時，產生片段子選項晶片（全部片段、少女、蘿莉…）', () => {
+test('assets.js: 僅管理 snippet（提示詞片段），過濾掉其他為 0 的歷史類型', async () => {
   const nodes = new Map();
-  const node = (id) => {
-    if (!nodes.has(id)) nodes.set(id, element('input'));
-    return nodes.get(id);
-  };
-  const mockItems = [
-    { id: 1, kind: 'snippet', name: 'A', folder: '少女' },
-    { id: 2, kind: 'snippet', name: 'B', folder: '萝莉' },
-    { id: 3, kind: 'char', name: 'C', folder: '' }
+  const node = (id) => { if (!nodes.has(id)) nodes.set(id, element('input')); return nodes.get(id); };
+  const mockRecords = [
+    { id: 1, kind: 'snippet', name: '柔光', folder: '厚涂', tags: ['常用'], data: { text: 'soft lighting' } },
+    { id: 2, kind: 'char', name: '舊角色', folder: '', tags: [], data: {} },
+    { id: 3, kind: 'set', name: '整套設定', folder: '', tags: [], data: {} },
   ];
   const sub = moduleContext('assets.js', {
-    api: () => Promise.resolve(mockItems), el: element, $: node, $$: () => [], toast: () => {},
-    library: {}, document: { getElementById: node, addEventListener() {}, body: element('body') },
-  }, 'paintKinds: () => paintKinds(), setKind: (k) => { kind = k; }, setItems: (it) => { items = it; }');
+    api: async () => mockRecords, el: element, $: node, toast() {}, app: {},
+    pickFile: async () => null, makeDrop() {}, pickFromGallery() {}, openModal() {}, closeModal() {},
+    document: { getElementById: node, addEventListener() {}, dispatchEvent() {}, body: element('body') },
+  }, 'KINDS, SNIPPET_FOLDERS, load, list, collect, newOne');
 
-  sub.setItems(mockItems);
-  sub.setKind('snippet');
-  sub.paintKinds();
+  assert.deepEqual([...sub.KINDS.map(([k]) => k)], ['snippet'], 'KINDS 僅應包含 snippet');
+  await sub.load();
+  const list = await sub.list();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].name, '柔光');
+  assert.equal(list[0].kind, 'snippet');
 
-  const asKindsBox = node('asKinds');
-  assert.equal(asKindsBox.children.length, 2, '應包含主選項列與子選項列');
-  const subKindsRow = asKindsBox.children[1];
-  assert.ok(subKindsRow.children.length > 2, '子選項列應包含全部片段以及對應資料夾按鈕');
+  sub.newOne();
+  node('asName').value = '新片段';
+  node('asText').value = '1girl, smile';
+  assert.equal(sub.collect().kind, 'snippet');
 });
 
-test('assets.js: 在提示詞片段子選項下點「+ 新增」，調用 library.saveDialog 存成片段，不被當作資產保存', () => {
+test('assets.js: 資料夾直接顯示於一級分類列，不再出現角色/場景等無用主分類', async () => {
   const nodes = new Map();
-  const node = (id) => {
-    if (!nodes.has(id)) nodes.set(id, element('input'));
-    return nodes.get(id);
-  };
-  let saveDialogArgs = null;
+  const node = (id) => { if (!nodes.has(id)) nodes.set(id, element('input')); return nodes.get(id); };
+  const mockRecords = [
+    { id: 1, kind: 'snippet', name: 'A', folder: '少女', tags: ['收藏'], data: { text: 'girl' } },
+    { id: 2, kind: 'snippet', name: 'B', folder: '萝莉', tags: [], data: { text: 'loli' } },
+  ];
   const sub = moduleContext('assets.js', {
-    api: () => Promise.resolve([]), el: element, $: node, $$: () => [], toast: () => {},
-    library: { saveDialog: (args) => { saveDialogArgs = args; } },
-    document: { getElementById: node, addEventListener() {}, body: element('body') },
-  }, 'newOne, setKind: (k) => { kind = k; }, setSnippetFolder: (f) => { snippetFolder = f; }, current: () => cur');
+    api: async () => mockRecords, el: element, $: node, toast() {}, app: {},
+    pickFile: async () => null, makeDrop() {}, pickFromGallery() {}, openModal() {}, closeModal() {},
+    document: { getElementById: node, addEventListener() {}, dispatchEvent() {}, body: element('body') },
+  }, 'load');
 
-  sub.setKind('snippet');
-  sub.setSnippetFolder('少女');
-  sub.newOne();
-
-  assert.ok(saveDialogArgs, '應調用提示詞庫的 saveDialog 彈窗');
-  assert.equal(saveDialogArgs.kind, 'snippet');
-  assert.equal(saveDialogArgs.folder, '少女');
-  assert.equal(sub.current(), null, '不應建立媒體資產編輯實例');
+  await sub.load();
+  const folderRow = node('asKinds').children[0];
+  const labels = walk(folderRow).filter((e) => e.tag === 'button').map((b) => b.children.join(''));
+  assert.ok(labels.some((s) => s.startsWith('全部')));
+  assert.ok(labels.some((s) => s.startsWith('少女')));
+  assert.ok(labels.some((s) => s.startsWith('萝莉')));
+  assert.equal(labels.some((s) => s.includes('角色') || s.includes('場景') || s.includes('道具')), false);
 });
 
-test('assets.js: 新增資產未輸入名字時點「+ 從電腦」，自動以圖檔名命名，不跳「資產要有名字」錯誤', async () => {
+test('assets.js: 在某資料夾下點「＋ 新增片段」直接在右側直編並帶入該資料夾與已選標籤', async () => {
   const nodes = new Map();
-  const node = (id) => {
-    if (!nodes.has(id)) nodes.set(id, element('input'));
-    return nodes.get(id);
-  };
-  node('asForm').querySelectorAll = () => [...nodes.values()].filter((e) => e !== node('asForm'));
-
-  const savedCalls = [];
-  const toastErrors = [];
+  const node = (id) => { if (!nodes.has(id)) nodes.set(id, element('input')); return nodes.get(id); };
   const sub = moduleContext('assets.js', {
-    api: (url, opts) => {
-      if (url === '/api/lib') {
-        savedCalls.push(opts.json);
-        return Promise.resolve({ id: 101, ...opts.json });
-      }
-      if (url.includes('/file')) {
-        return Promise.resolve({ id: 101, ...savedCalls[0], data: { images: [{ file: '101_1.png', role: 'src' }] } });
-      }
-      return Promise.resolve({});
-    },
-    pickFile: () => Promise.resolve({ name: 'cute_girl.png' }),
-    uploadFile: () => Promise.resolve({ name: 'cute_girl.png' }),
-    toast: (msg, type) => { if (type === 'err') toastErrors.push(msg); },
-    el: element, $: node, $$: () => [],
-    library: {}, document: { getElementById: node, addEventListener() {}, body: element('body') },
-  }, 'init, newOne, current: () => cur');
+    api: async () => [], el: element, $: node, toast() {}, app: {},
+    pickFile: async () => null, makeDrop() {}, pickFromGallery() {}, openModal() {}, closeModal() {},
+    document: { getElementById: node, addEventListener() {}, dispatchEvent() {}, body: element('body') },
+  }, 'addFolder, newOne, current: () => cur');
 
-  sub.init();
+  sub.addFolder('少女');
   sub.newOne();
-  assert.equal(node('asName').value, '');
-
-  await node('asImgUp').onclick();
-
-  assert.equal(toastErrors.length, 0, '不應彈出「資產要有名字」的錯誤訊息');
-  assert.equal(node('asName').value, 'cute_girl', '應自動從檔名取得並填入資產名字');
-  assert.equal(savedCalls.length, 1);
-  assert.equal(savedCalls[0].name, 'cute_girl');
+  assert.equal(sub.current().kind, 'snippet');
+  assert.equal(sub.current().folder, '少女');
+  assert.equal(node('asFolder').value, '少女');
+  assert.equal(node('asForm').hidden, false);
 });
