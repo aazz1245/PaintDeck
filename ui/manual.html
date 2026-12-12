@@ -739,17 +739,6 @@ td.num { font: 600 13.5px/1.4 var(--f-data); font-variant-numeric: tabular-nums;
         <li>有幾格失敗也照樣拼，那一格會寫「失敗」。</li>
       </ul>
 
-      <h3>批次提示詞：一次排很多句</h3>
-      <ol class="how">
-        <li>在提示詞框裡，一行寫一句提示詞。</li>
-        <li>勾提示詞框下面的 <b>批次：每行一句提示詞，各畫一組</b>。</li>
-        <li>按「生成」：每一行各畫「張數」那麼多張。例如 5 行、張數 4，就是 20 張，全部排進任務面板。</li>
-      </ol>
-      <ul class="tips">
-        <li>一次最多 50 行。</li>
-        <li>勾著批次時，「生成時自動改寫」不會跑（改寫會把整框換成一段）。</li>
-        <li>用完記得取消勾選，不然下次寫好幾行的提示詞，會被拆成好幾句分開畫。</li>
-      </ul>
       <p class="note"><b>修臉、去背、差分說找不到模型：</b>修臉要 <code>sam3.1_multiplex_fp16.safetensors</code>（放 <code>models\checkpoints</code>），去背要 <code>birefnet.safetensors</code>（放 <code>models\background_removal</code>），差分要 Qwen 2.1 官方 Turbo。安裝精靈勾「修臉／修手」「一鍵去背」「Qwen 2.1 編輯」就會下載（基本版都有）；已經裝好的，到「設定」→「安裝與修復…」補勾再按一次安裝。</p>
     </div>
   </section>

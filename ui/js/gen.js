@@ -296,7 +296,7 @@ export function init() {
     }, 150));
   }
   watchPromptValue(F("prompt"), debounce(renderTrig, 150));
-  promptsec.init({ prompt: F("prompt"), wrap: F("prompt").parentElement, mount: F("promptSecs"), toggle: F("promptSecBtn"), batch: F("batchLines"), save: () => save() });
+  promptsec.init({ prompt: F("prompt"), wrap: F("prompt").parentElement, mount: F("promptSecs"), toggle: F("promptSecBtn"), save: () => save() });
   // 全形標點自動換半形（autocomplete.js 的 fixPunct）：開關
   const pf = F("punctFixBtn");
   const pfShow = () => { pf.classList.toggle("on", punctFixOn()); pf.setAttribute("aria-pressed", String(punctFixOn())); };
@@ -1984,7 +1984,7 @@ const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
-  "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise", "batchLines"];
+  "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise"];
 
 // 網頁剛打開時，模型、取樣器這些下拉選單還沒有選項（要等 onState 讀到清單）。
 // 這時套進去的值先記在這裡，存表單時照用；不然會存成空字串，重新整理後模型被換回預設、步數卻留著
@@ -2071,7 +2071,7 @@ function restore() {
     ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
-    opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4, batchLines: false,
+    opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4,
     steps: 8, cfg: 1, count: "4", mode: "txt2img",
     khSteps: 8, khSplit: 2, khRawCfg: 2.5, khTurboCfg: 1, khShift: 1.15,
   };
@@ -2278,14 +2278,13 @@ async function generate() {
   if (F("genBtn").disabled) return;
   F("genBtn").disabled = true;
   let ok;
-  // 一鍵脫衣、四視圖不用提示詞框，也就不跑 AI 改寫；「每行一句」（批次）也不跑（改寫會把整框換成一段）
-  const batch = F("batchLines").checked && !F("promptBox").hidden;
+  // 一鍵脫衣、四視圖、放大不用提示詞框，也就不跑 AI 改寫
   try {
     // 隨機頁的隨機產生器勾了「每次生成前重抽」：先抽一組套進提示詞，再照常跑 AI 改寫（只在隨機頁按生成時）
-    if (app.page === "taglib" && S.mode !== "strip" && S.mode !== "sheet" && S.mode !== "upscale" && !batch) {
+    if (app.page === "taglib" && S.mode !== "strip" && S.mode !== "sheet" && S.mode !== "upscale") {
       await taglibPage.beforeGenerate();
     }
-    ok = S.mode === "strip" || S.mode === "sheet" || S.mode === "upscale" || batch || await pe.beforeGenerate();
+    ok = S.mode === "strip" || S.mode === "sheet" || S.mode === "upscale" || await pe.beforeGenerate();
   } finally { F("genBtn").disabled = false; }
   if (!ok) return;
   const p = collectParams();
@@ -2391,37 +2390,23 @@ async function generate() {
     return;
   }
   const count = S.mode === "upscale" ? 1 : +F("count").value;
-  // 批次：每一行各送一次（AI 改寫的紀錄只對整框有意義，拿掉）
-  const prefix = fam() === "krea2" ? "" : (F("promptPrefix")?.value?.trim() || "");
-  const suffix = F("promptSuffix")?.value?.trim() || "";
-  const bodyLines = F("prompt")?.value?.split("\n").map((s) => s.trim()).filter(Boolean) || [];
-  const lines = batch
-    ? bodyLines.map((line) => [prefix, line, suffix].filter(Boolean).join(", "))
-    : [p.prompt];
-  if (batch && !lines.length) return toast("提示詞是空的", "err");
-  if (lines.length > 50) return toast(`一次最多 50 行（現在 ${lines.length} 行）`, "err");
   const btn = F("genBtn");
   btn.disabled = true;
-  let sent = 0;
   try {
-    for (const line of lines) {
-      const q = batch ? { ...p, prompt: full(line), idea: undefined, pe_prompt: undefined } : { ...p, prompt: full(p.prompt) };
-      // 「送到」下拉在看的節點（顯示中才有值）：沒給＝後端自動分配
-      const nodeWrap = F("genNodeWrap");
-      if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
-      const r = await api("/api/generate", { json: { params: q, count } });
-      for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
-      S.lastSeed = r.jobs[0]?.seed;
-      sent++;
-      renderStrip();
-      if (r.jobs[0]?.skipped_loras?.length && sent === 1) skippedToast(r.jobs[0].skipped_loras);
-      // 開了卻不會生效的設定（後端 ignored_notes）：照樣會畫，但要講
-      if (r.jobs[0]?.notes?.length && sent === 1) toast(r.jobs[0].notes.join("\n"), "err");
-    }
+    const q = { ...p, prompt: full(p.prompt) };
+    // 「送到」下拉在看的節點（顯示中才有值）：沒給＝後端自動分配
+    const nodeWrap = F("genNodeWrap");
+    if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
+    const r = await api("/api/generate", { json: { params: q, count } });
+    for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
+    S.lastSeed = r.jobs[0]?.seed;
+    renderStrip();
+    if (r.jobs[0]?.skipped_loras?.length) skippedToast(r.jobs[0].skipped_loras);
+    // 開了卻不會生效的設定（後端 ignored_notes）：照樣會畫，但要講
+    if (r.jobs[0]?.notes?.length) toast(r.jobs[0].notes.join("\n"), "err");
     promptx.remember(p.prompt, p.model);
-    if (batch) toast(`批次：${lines.length} 句 × ${count} 張，已排進佇列`, "ok");
   } catch (e) {
-    toast((sent ? `批次送到第 ${sent + 1} 句失敗（前面 ${sent} 句已排進佇列）：` : "無法開始生成：") + e.message, "err");
+    toast("無法開始生成：" + e.message, "err");
   } finally {
     btn.disabled = false;
   }
