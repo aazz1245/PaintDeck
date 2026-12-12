@@ -72,12 +72,12 @@ test("ba-init.js 正確綁定背景呼吸設定開關及側欄裝飾", () => {
   assert.match(baInit, /ba-rail-motifs/);
 });
 
-test("獨立版本 v1.0.0、新版 BA 應用圖示與關閉上游更新設定正確", () => {
+test("獨立版本 v1.1.0、新版 BA 應用圖示與關閉上游更新設定正確", () => {
   const cargoToml = fs.readFileSync(path.join(root, "src-tauri", "Cargo.toml"), "utf8");
   const tauriConf = fs.readFileSync(path.join(root, "src-tauri", "tauri.conf.json"), "utf8");
   const updaterRs = fs.readFileSync(path.join(root, "src-tauri", "src", "updater.rs"), "utf8");
-  assert.match(cargoToml, /^version = "1\.0\.0"/m);
-  assert.match(tauriConf, /"version": "1\.0\.0"/);
+  assert.match(cargoToml, /^version = "1\.1\.0"/m);
+  assert.match(tauriConf, /"version": "1\.1\.0"/);
   assert.doesNotMatch(tauriConf, /sressky12-ux/, "tauri.conf.json 不應指向原上游更新端點");
   assert.match(updaterRs, /pub const CHANNEL: &str = "private";/, "獨立倉庫應關閉上游自動更新");
   assert.doesNotMatch(updaterRs, /sressky12-ux/, "updater.rs 不應指向原上游倉庫");
