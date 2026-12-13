@@ -66,10 +66,11 @@ const QWEN_NEG = "artifacts, gpt-image, washed-out colors, low quality, low reso
 // Noct Q Anime 作者附的負面詞：多了 photograph、photorealistic，免得畫成照片
 const QWEN_ANIME_NEG = "low quality, low resolution, blurry, jpeg artifacts, washed-out colors, sloppy lines, messy line art, extra fingers, missing fingers, badly drawn hands, deformed anatomy, 3d render, photograph, photorealistic";
 
+const LEGACY_ANIMA_NEG = "worst quality, low quality, early, old, score_1, score_2, score_3, artist name, watermark, signature, bad hands, missing fingers, extra fingers, extra digits, fewer digits, speech bubble";
 const MODEL_PROMPTS = {
   anima: {
     promptPrefix: "masterpiece, best quality, score_9, score_8, score_7, year 2025, newest, highres, absurdres, very aesthetic, scenery, ",
-    negative: "worst quality, low quality, early, old, score_1, score_2, score_3, artist name, watermark, signature, bad hands, missing fingers, extra fingers, extra digits, fewer digits, speech bubble",
+    negative: "(sheer pantyhose:2), (sheer tights:2), worst quality, low quality, early, old, score_1, score_2, score_3, artist name, watermark, signature, bad hands, missing fingers, extra fingers, extra digits, fewer digits, speech bubble",
   },
   moss: {
     promptPrefix: "masterpiece, best quality, very aesthetic, ultra-detailed, high contrast, ",
@@ -523,7 +524,7 @@ export function onState(st) {
   // 選單都有選項了：之後以畫面上的值為準
   for (const k of Object.keys(pendingSel)) delete pendingSel[k];
   library.fillPickers();
-  if (!F("negative").value) F("negative").value = (fam() === "custom" || fam() === "krea2") ? "" : st.settings?.negative || "";  // 工作流／Krea 2：空白
+  if (!F("negative").value) F("negative").value = defaultNeg();  // 工作流／Krea 2：空白；Anima／MOSS 走 MODEL_PROMPTS
   // 已加入的 LoRA 同步最新的上下限設定（例如滑桿的可用範圍）
   const meta = Object.fromEntries((m.loras || []).map((x) => [x.name, x]));
   for (const l of S.loras) if (meta[l.name]) Object.assign(l, { min: meta[l.name].min, max: meta[l.name].max, slider: meta[l.name].slider });
@@ -701,13 +702,39 @@ const sdxlSub = () => app.state?.models?.unet_sub?.[F("model").value] || "";
 // 生圖工作流：負面詞空白＝照工作流自己寫的
 const defaultNeg = () => (fam() === "qwen21" ? (isQwenAnime() ? QWEN_ANIME_NEG : QWEN_NEG) : MODEL_PROMPTS[fam()]?.negative || (fam() === "moss" ? MOSS_NEG : fam() === "sdxl" ? SDXL_NEG : fam() === "custom" || fam() === "krea2" ? "" : (app.state?.settings?.negative || "")));
 
+const MODEL_PROMPTS_VER = 2;
+function migrateModelPrompts() {
+  if (store.get("modelPromptsVer", 0) >= MODEL_PROMPTS_VER) return;
+  store.set("modelPromptsVer", MODEL_PROMPTS_VER);
+  const profiles = store.get("modelPrompts", {});
+  let changed = false;
+  for (const [f, defaults] of Object.entries(MODEL_PROMPTS)) {
+    const p = profiles[f];
+    if (!p || typeof p !== "object") continue;
+    for (const id of ["promptPrefix", "negative"]) {
+      if (!(id in p)) continue;
+      const val = typeof p[id] === "string" ? p[id] : "";
+      if (!val.trim() || val === defaults[id] || (f === "anima" && id === "negative" && val.trim() === LEGACY_ANIMA_NEG)) {
+        delete p[id];
+        changed = true;
+      }
+    }
+    if (!Object.keys(p).length) {
+      delete profiles[f];
+      changed = true;
+    }
+  }
+  if (changed) store.set("modelPrompts", profiles);
+}
+
 function rememberModelPrompts(ids = ["promptPrefix", "negative"]) {
   const f = fam(), defaults = MODEL_PROMPTS[f];
   if (!defaults) return;
   const profiles = store.get("modelPrompts", {}), profile = { ...profiles[f] };
   for (const id of ids) {
-    if (F(id).value === defaults[id]) delete profile[id];
-    else profile[id] = F(id).value;
+    const val = F(id)?.value ?? "";
+    if (!val.trim() || val === defaults[id]) delete profile[id];
+    else profile[id] = val;
   }
   if (Object.keys(profile).length) profiles[f] = profile;
   else delete profiles[f];
@@ -816,16 +843,25 @@ function setMossFast(on) {
   save();
 }
 
-// Anima／MOSS 分別記住手動修改的前綴和負面詞；其他家族沿用原本的負面詞切換。
+// Anima／MOSS 分別記住手動修改的非空前綴和負面詞；Krea 2 清空；其他家族沿用原本的負面詞切換。
 function familySwitch() {
+  migrateModelPrompts();
   const f = fam();
   if (MODEL_PROMPTS[f]) {
     const profile = store.get("modelPrompts", {})[f] || {};
-    for (const id of ["promptPrefix", "negative"]) F(id).value = profile[id] ?? MODEL_PROMPTS[f][id];
+    for (const id of ["promptPrefix", "negative"]) {
+      const custom = profile[id];
+      F(id).value = (typeof custom === "string" && custom.trim()) ? custom : MODEL_PROMPTS[f][id];
+    }
     S.promptFamily = f;
   } else {
-    const neg = F("negative").value.trim();
-    if (!neg || [app.state?.settings?.negative || "", QWEN_NEG, QWEN_ANIME_NEG, ...Object.values(MODEL_PROMPTS).map((p) => p.negative)].some((d) => d.trim() === neg)) F("negative").value = defaultNeg();
+    if (f === "krea2") {
+      if (F("promptPrefix")) F("promptPrefix").value = "";
+      F("negative").value = "";
+    } else {
+      const neg = F("negative").value.trim();
+      if (!neg || [app.state?.settings?.negative || "", LEGACY_ANIMA_NEG, QWEN_NEG, QWEN_ANIME_NEG, ...Object.values(MODEL_PROMPTS).map((p) => p.negative)].some((d) => d.trim() === neg)) F("negative").value = defaultNeg();
+    }
     S.promptFamily = null;
   }
   // 換到另一組工作流（家族都是 custom）也要重新檢查 LoRA 合不合
@@ -2045,7 +2081,6 @@ function applyForm(f) {
 }
 
 const save = () => {
-  if (S.promptFamily === fam()) rememberModelPrompts();
   const currentForm = collectForm();
   store.set("form", currentForm);
   if (S.mode) {
@@ -2063,10 +2098,13 @@ function renderLocked() {
 }
 
 function restore() {
+  const hadPromptMig = store.get("modelPromptsVer", 0) >= MODEL_PROMPTS_VER;
+  migrateModelPrompts();
   const d = {
-    promptPrefix: "masterpiece, best quality, safe, ",
+    promptPrefix: MODEL_PROMPTS.anima.promptPrefix,
     prompt: "1girl, solo, ",
     promptSuffix: "",
+    negative: MODEL_PROMPTS.anima.negative,
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
     ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
@@ -2081,6 +2119,17 @@ function restore() {
   if (!mf[activeMode] && Object.keys(saved).length > 0) {
     mf[activeMode] = { ...d, ...saved };
     store.set("modeForms", mf);
+  }
+  if (!hadPromptMig) {
+    let mfChanged = false;
+    for (const m of Object.keys(mf)) {
+      if (mf[m]?.negative?.trim?.() === LEGACY_ANIMA_NEG) {
+        mf[m] = { ...mf[m], negative: MODEL_PROMPTS.anima.negative };
+        mfChanged = true;
+      }
+    }
+    if (mfChanged) store.set("modeForms", mf);
+    if (saved.negative?.trim?.() === LEGACY_ANIMA_NEG) saved.negative = MODEL_PROMPTS.anima.negative;
   }
   // 一次性溫和遷移：舊版圖生圖預設 autoSize=true（強行縮到 1.5MP），新版改為預設不選尺寸、按原圖尺寸
   if (!store.get("img2imgOrigSizeMigrated", false)) {
