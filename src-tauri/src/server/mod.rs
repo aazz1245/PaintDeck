@@ -937,6 +937,32 @@ pub async fn start(paths: Paths, comfy_url: &str) -> Result<Shared, String> {
         let n = blocking(move || crate::imgmeta::import_existing(&a.db, &a.paths.output)).await;
         if n > 0 {
             eprintln!("圖庫匯入既有圖片 {n} 張");
+            api_gallery::notify_gallery(&bg, "sync");
+        }
+        // 背景輕量增量巡檢：僅在有前端連線且 output 目錄指紋變動時才掃描匯入／清理，無連線零開銷
+        let out_dir = bg.paths.output.clone();
+        let mut last_stamp = blocking({
+            let out = out_dir.clone();
+            move || api_gallery::output_dir_stamp(&out)
+        })
+        .await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if bg.hub.receiver_count() == 0 {
+                continue;
+            }
+            let stamp = blocking({
+                let out = out_dir.clone();
+                move || api_gallery::output_dir_stamp(&out)
+            })
+            .await;
+            if stamp != last_stamp {
+                last_stamp = stamp;
+                let _ = api_gallery::sync_output_once(&bg).await;
+            }
         }
     });
     Ok(app)

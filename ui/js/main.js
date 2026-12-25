@@ -97,12 +97,13 @@ function connect() {
     const m = JSON.parse(ev.data);
     diagnostics.onEvent(m);
     switch (m.type) {
-      case "hello": setOnline(m.online, m.remaining); if (connectedOnce) { refreshState(); gen.reconcile(); } connectedOnce = true; break;
+      case "hello": setOnline(m.online, m.remaining); if (connectedOnce) { refreshState(); gen.reconcile(); gallery.onReconnect(); } connectedOnce = true; break;
       case "comfy": setOnline(m.online); if (m.online) refreshState(); else toast("ComfyUI 連線中斷，正在重新連線…", "err"); break;
       case "queue": setOnline(true, m.remaining); if (!m.remaining) { $("#topProg > div").style.width = "0"; deck.idle(); } break;
       case "start": gen.onStart(m.job); queue.onStart(m.job); deck.onStart(m.job, gen.S.pending.has(m.job)); break;
       case "progress": gen.onProgress(m); queue.onProgress(m); deck.onProgress(m); $("#topProg > div").style.width = `${(100 * m.value) / m.max}%`; break;
       case "image": if (gen.S.pending.has(m.job)) queue.onImage(m.job, m.image); play.onImage(m.job, m.image); gen.onImage(m.job, m.image); gallery.onNewImage(m.image); charsheet.onImage(m.job, m.image); h3.onImage(m.job, m.image); framepick.onImage(m.job, m.image); train.onImage(m.job, m.image); break;
+      case "gallery": gallery.onGalleryChange(m); break;
       case "director": case "director_llm": director.onEvent(m); break;
       case "comic": comic.onEvent(m); break;
       case "colorbook": colorbook.onEvent(m); break;

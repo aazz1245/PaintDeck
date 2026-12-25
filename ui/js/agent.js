@@ -189,7 +189,8 @@ function paintBaseEdit(b) {
   });
   wrap.append(el("button", { class: "akey sm", type: "button", onclick: () => loraPick.openPicker((l) => {
     if ((b.loras || []).some((x) => x.name === l.name)) return toast("這個 LoRA 已經掛上了");
-    setBase({ loras: [...(b.loras || []), { name: l.name, strength: l.strength ?? 0.8 }] });
+    const strength = loraPick.resolveLoraStrength ? loraPick.resolveLoraStrength(l, 0.8) : (l.lm_strength ?? l.strength ?? 0.8);
+    setBase({ loras: [...(b.loras || []), { name: l.name, strength }] });
   }, b.family) }, "＋ LoRA"));
 }
 

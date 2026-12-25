@@ -534,7 +534,19 @@ details.pe textarea, details.pe input[type=text] { font: 13px/1.5 var(--f-ui); }
 .lora-stack { display: flex; flex-direction: column; gap: 7px; }
 .lora-stack > .muted { padding: 6px 2px; }
 .lora-item { display: grid; grid-template-columns: 26px 1fr 84px 54px 22px 22px; gap: 6px; align-items: center; padding: 6px 6px 6px 8px; border-radius: 6px; background: var(--key);
-  box-shadow: 0 3px 0 var(--key-side), inset 0 1px 0 rgba(255,255,255,.45); }
+  box-shadow: 0 3px 0 var(--key-side), inset 0 1px 0 rgba(255,255,255,.45); position: relative; }
+.lora-stack .lora-item { grid-template-columns: 14px 26px minmax(0, 1fr) 84px 54px 22px 22px; padding-left: 6px; }
+.lora-grip { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 22px; font-size: 13px; line-height: 1; color: var(--label-dim); cursor: grab; user-select: none; touch-action: none; opacity: .7; transition: opacity .12s, color .12s; }
+.lora-item:hover .lora-grip { opacity: 1; color: var(--label); }
+.lora-item.can-drag .nm { cursor: grab; user-select: none; touch-action: none; }
+.lora-item.dragging { opacity: .42; }
+.lora-item.dragging .lora-grip, .lora-item.dragging .nm, body.lora-dragging, body.lora-dragging * { cursor: grabbing !important; }
+body.lora-dragging { user-select: none; }
+.lora-drag-ghost { position: fixed; top: 0; left: 0; z-index: 9999; pointer-events: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; background: var(--key-dark); color: #fff; box-shadow: 0 8px 20px rgba(0,0,0,.28); opacity: .94; }
+.lora-item.before::before, .lora-item.after::after { content: ""; position: absolute; left: 4px; right: 4px; height: 3px; border-radius: 2px; background: var(--acc); pointer-events: none; z-index: 2; }
+.lora-item.before::before { top: -5px; }
+.lora-item.after::after { bottom: -5px; }
 .lora-item.off { opacity: .55; }
 .lora-item.mismatch .nm { text-decoration: line-through; }
 .lora-item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
@@ -544,6 +556,7 @@ details.pe textarea, details.pe input[type=text] { font: 13px/1.5 var(--f-ui); }
 .lora-item input[type=checkbox]:checked::before { top: 10px; }
 .lora-item input[type=checkbox]::after { display: none; }
 .lora-note { grid-column: 1 / -1; margin: -2px 0 1px 30px; font-size: 11px; line-height: 1.45; color: var(--label-dim); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lora-stack .lora-note { margin-left: 50px; }
 .lora-note.open { white-space: normal; color: var(--label); }
 .trig-chips { display: none !important; }
 .trig-chips .chips { margin-top: 4px; }

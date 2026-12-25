@@ -1360,6 +1360,43 @@ html.app .ba-theme .unit-head {
   border-radius: 6px;
   box-shadow: 0 2px 4px rgba(45, 76, 114, 0.08);
 }
+.ba-theme .lora-grip {
+  color: #6b88a8;
+}
+.ba-theme .lora-item:hover .lora-grip {
+  color: #2d4c72;
+}
+.ba-theme .lora-item.dragging {
+  opacity: 0.45;
+  border-color: #35b8ee;
+  box-shadow: 0 6px 14px rgba(45, 76, 114, 0.16);
+}
+.ba-theme .lora-item.before::before,
+.ba-theme .lora-item.after::after {
+  background: #35b8ee;
+  box-shadow: 0 0 6px rgba(53, 184, 238, 0.55);
+}
+.ba-theme .lora-drag-ghost {
+  background: #2d4c72;
+  color: #ffffff;
+  border: 1px solid #72daff;
+  border-left: 4px solid #72daff;
+  box-shadow: 0 8px 20px rgba(45, 76, 114, 0.28);
+}
+:root[data-theme="dark"] .ba-theme .lora-grip {
+  color: #7ea3c7;
+}
+:root[data-theme="dark"] .ba-theme .lora-item:hover .lora-grip {
+  color: #d6ecfc;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ba-theme .lora-grip {
+    color: #7ea3c7;
+  }
+  :root:not([data-theme="light"]) .ba-theme .lora-item:hover .lora-grip {
+    color: #d6ecfc;
+  }
+}
 
 /* 徽章：藏青底白字（禁止紫色 .paid） */
 .ba-theme .badge-s,

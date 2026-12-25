@@ -335,8 +335,6 @@ export function init() {
   F("comfyUpdatedGo").onclick = restartForUpdate;
   F("dirsPendingHide").onclick = () => { store.set("dirsPendingHide", dirsPendingSig(app.state?.models?.dirs_pending)); F("dirsPending").hidden = true; };
   F("turboLora").onchange = () => { modelDefaults(); save(); };
-  F("mossFast").onchange = (e) => setMossFast(e.target.checked);
-  F("mossDeband").onchange = (e) => setMossDeband(e.target.checked);
   F("mossEdit").onchange = (e) => setMossEdit(e.target.checked);
   if (F("refMossFormat")) F("refMossFormat").onchange = () => { modelHint(); save(); };
   if (F("refMossMount")) F("refMossMount").onclick = () => mountMossEditLora();
@@ -741,12 +739,6 @@ function rememberModelPrompts(ids = ["promptPrefix", "negative"]) {
   store.set("modelPrompts", profiles);
 }
 
-// MOSS 快速：lodestones 的 DMD 加速 LoRA 掛 0.35、步數 10；一般預設 30 步。
-// 勾選狀態不另外存：清單裡有啟用這顆 LoRA 就算開著（手動移除它，勾勾也會跟著取消）
-const MOSS_FAST = listed({ re: /(^|[\\/])moss_speed_dmd[^\\/]*\.safetensors$/i, rel: "loras/moss/moss_speed_dmd_lodestones.safetensors", strength: 0.35, steps: 10, normal: 30 });
-const fastLora = () => (app.state?.models?.loras || []).find((x) => MOSS_FAST.is(x.name));
-const fastOn = () => S.loras.some((l) => l.enabled && MOSS_FAST.is(l.name));
-
 // MOSS 4B 文字編碼器（2026-10-31）：Qwen3.5-4B＋投影轉接器，graphs.rs MOSS_TE_4B／MOSS_4B_ADAPTER。不在 LoRA 清單裡，問後端有沒有
 const MOSS_4B = [["text_encoders/Qwen3.5-4B_int8_convrot.safetensors", " MOSS 4B 文字編碼器", "4.8 GB"],
   ["moss_encoder_adapters/moss_qwen35_4b_to_9b_1600_train.safetensors", " MOSS 4B 轉接器", "21 MB"]];
@@ -804,45 +796,6 @@ function setMossEdit(on) {
   save();
 }
 
-// MOSS 去色帶（2026-10-31）：MATLOWAI/MOSS-Image-SFT-DeBand 的 L37–41 權重差，一般 LoRA 載入器、強度 1.0，只對 SFT 模型有意義
-const MOSS_DEBAND = listed({ re: /(^|[\\/])moss_image_sft_banding_fix_L37-41[^\\/]*\.safetensors$/i, rel: "loras/moss/Excellent-Loras/SFT伪影修复/moss_image_sft_banding_fix_L37-41_bf16.safetensors" });
-const debandOn = () => S.loras.some((l) => l.enabled && MOSS_DEBAND.is(l.name));
-function setMossDeband(on) {
-  if (on) {
-    const l = (app.state?.models?.loras || []).find((x) => MOSS_DEBAND.is(x.name));
-    if (!l) {
-      F("mossDeband").checked = false;
-      return fetchListed(MOSS_DEBAND.rel, " MOSS 去色帶修正", "1.1 GB", () => { F("mossDeband").checked = true; setMossDeband(true); });
-    }
-    const have = S.loras.find((x) => x.name === l.name);
-    if (have) Object.assign(have, { enabled: true, strength: 1.0 });
-    else S.loras.push({ name: l.name, strength: 1.0, enabled: true, title: l.title, min: l.min, max: l.max, slider: l.slider });
-  } else S.loras = S.loras.filter((x) => !MOSS_DEBAND.is(x.name));
-  renderLoras();
-  save();
-}
-
-function setMossFast(on) {
-  if (on) {
-    const l = fastLora();
-    if (!l) {
-      F("mossFast").checked = false;
-      return fetchListed(MOSS_FAST.rel, " MOSS 加速 LoRA", "1.1 GB", () => { F("mossFast").checked = true; setMossFast(true); });
-    }
-    const have = S.loras.find((x) => x.name === l.name);
-    if (have) Object.assign(have, { enabled: true, strength: MOSS_FAST.strength });
-    else S.loras.push({ name: l.name, strength: MOSS_FAST.strength, enabled: true, title: l.title, min: l.min, max: l.max, slider: l.slider });
-    S.fastPrevSteps = +F("steps").value;
-    F("steps").value = MOSS_FAST.steps;
-  } else {
-    S.loras = S.loras.filter((x) => !MOSS_FAST.is(x.name));
-    F("steps").value = S.fastPrevSteps && S.fastPrevSteps !== MOSS_FAST.steps ? S.fastPrevSteps : MOSS_FAST.normal;
-  }
-  renderLoras();
-  modelHint();
-  save();
-}
-
 // Anima／MOSS 分別記住手動修改的非空前綴和負面詞；Krea 2 清空；其他家族沿用原本的負面詞切換。
 function familySwitch() {
   migrateModelPrompts();
@@ -893,6 +846,11 @@ const OFFICIAL_TURBO = /qwen[_-]image[_-]2\.1[_-]turbo/i;
 function isOfficialTurbo() {
   return fam() === "qwen21" && (OFFICIAL_TURBO.test(F("model").value || "") || S.loras.some((l) => l.enabled && l.strength && OFFICIAL_TURBO.test(l.name)));
 }
+// MOSS-Image-Base Turbo（v1／v1.1 完整模型，或掛載官方 moss_base_turbo* 加速 LoRA；對應 graphs::is_moss_turbo）
+const MOSS_TURBO_LORA = /moss[_-]base[_-]turbo/i;
+function isMossTurbo() {
+  return fam() === "moss" && (isTurboModel() || S.loras.some((l) => l.enabled && l.strength && MOSS_TURBO_LORA.test(l.name)));
+}
 
 // 下拉選單有這個選項才換（ComfyUI 版本不同，清單可能不一樣）
 function pick(id, v) { if ([...F(id).options].some((o) => o.value === v)) F(id).value = v; }
@@ -937,17 +895,24 @@ function applyKrea2DefaultLoras() {
 }
 
 function modelDefaults() {
-  // 加速 LoRA 只給 MOSS 用，換到別的模型就拿掉
-  if (fam() !== "moss" && S.loras.some((l) => MOSS_FAST.is(l.name) || MOSS_DEBAND.is(l.name))) {
-    S.loras = S.loras.filter((x) => !MOSS_FAST.is(x.name) && !MOSS_DEBAND.is(x.name));
-    renderLoras();
-  }
   // Krea 2 預設 LoRA 組只給 Krea 2 用，換到別的模型自動移除
   if (fam() !== "krea2" && S.loras.some((l) => isKrea2DefaultLora(l.name))) {
     S.loras = S.loras.filter((x) => !isKrea2DefaultLora(x.name));
     renderLoras();
   }
-  if (fam() === "moss") { F("steps").value = fastOn() ? MOSS_FAST.steps : MOSS_FAST.normal; F("cfg").value = 5; pick("sampler", "euler"); pick("scheduler", "sgm_uniform"); }
+  if (fam() === "moss") {
+    if (isMossTurbo()) {
+      F("steps").value = 10;
+      F("cfg").value = 1;
+      pick("sampler", "euler");
+      pick("scheduler", "simple");
+    } else {
+      F("steps").value = 30;
+      F("cfg").value = 5;
+      pick("sampler", "euler");
+      pick("scheduler", "sgm_uniform");
+    }
+  }
   else if (fam() === "qwen21") { F("steps").value = isOfficialTurbo() ? 8 : isTurboModel() ? 6 : 25; F("cfg").value = isOfficialTurbo() || isTurboModel() ? 1 : 3; }
   // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設極光舊夢 LoRA
   else if (fam() === "krea2") {
@@ -995,10 +960,7 @@ function modelHint() {
     ? "官方 Qwen 2.1 Turbo 固定用官方的 8 步排程，步數和排程改了不會生效；取樣器、CFG 仍然有作用。"
     : "Qwen 2.1 Turbo 固定用作者的 6 步排程（依尺寸自動計算），步數和排程改了不會生效；取樣器、CFG 仍然有作用。";
   else if (wfLock) F("samplerLock").textContent = "工作流的步數、CFG、取樣器、排程照工作流本身，在上面的「工作流參數」改；勾「用生成頁的步數、CFG、取樣器」才會用這裡的。";
-  F("mossFastRow").hidden = fam() !== "moss";
-  F("mossFast").checked = fastOn();
-  F("mossDebandRow").hidden = fam() !== "moss" || !/sft/i.test(F("model").value || "");
-  F("mossDeband").checked = debandOn();
+  const mossTurbo = isMossTurbo();
   F("mossTeRow").hidden = fam() !== "moss";
   F("exportRow").hidden = wf;  // 匯入的工作流本來就是 ComfyUI 的工作流，匯出在設定頁
   F("modelHint").textContent = wf
@@ -1006,10 +968,10 @@ function modelHint() {
       "步數、CFG、取樣器等其他欄位在下面的「工作流參數」改。要指定放哪裡，可以在節點標題或文字裡寫 {{prompt}}、{{negative}}、{{image}}、{{mask}}、{{model}}、{{sampler}} 這些標記（說明在設定 → 模型與工作流）。" +
       (wfFam() ? `模型家族：${famLabel(wfFam())}，LoRA 只會接同家族的。` : "看不出這組工作流的模型家族，LoRA 都會接上去。")
     : fam() === "moss"
-    ? (fastOn()
-      ? "MOSS 快速開著：加速 LoRA 0.35＋10 步（CFG 5、euler＋sgm_uniform）；取消快速可恢復原步數，未設定時使用 30 步。"
-      : "MOSS-Image：30 步、CFG 5、euler＋sgm_uniform；文字編碼器 qwen3.5_9b_w4a8_gptq（負面提示詞有效）。") +
-      "擅長排版和畫字（中英文都行），提示詞用完整句子描述；要畫的字放在引號裡。不支援 Anima 的 LoRA、構圖控制。"
+    ? (mossTurbo
+      ? "MOSS-Image-Base Turbo：10 步（快草稿可用 8 步）、CFG 1、euler＋simple（10／8 步且 simple 時自動套用官方 v1.1 ManualSigmas 排程，Shift 5.0、已關閉 SLG，負面提示詞不生效）。請使用 plain euler，可疊加 MOSS-Image-Base 風格／角色 LoRA（不適用 SFT LoRA）。建議尺寸：1024×1024、960×1440、832×1248、1248×832。"
+      : "MOSS-Image：30 步、CFG 5、euler＋sgm_uniform；文字編碼器 qwen3.5_9b_w4a8_gptq（負面提示詞有效）。" +
+      "擅長排版和畫字（中英文都行），提示詞用完整句子描述；要畫的字放在引號裡。不支援 Anima 的 LoRA、構圖控制。")
     : fam() === "krea2"
     ? (isTurboModel()
       ? "Krea 2 Turbo：8 步、CFG 1、euler＋simple（ComfyUI 官方範本；負面提示詞無效）。寫實照片、插畫、各種畫風都行，提示詞用英文完整句子描述畫面。可以疊 Krea 2 的 LoRA（官方畫風 LoRA 要寫觸發詞）。"
@@ -1141,11 +1103,10 @@ function familyUI() {
   if (F("negDetails")) F("negDetails").hidden = isKrea2;
   if (isKrea2 && activePromptId === "promptPrefix") setActivePrompt("prompt");
   F("layBox").hidden = !layOn();
-  // MOSS：文生圖用色彩／深度控制（另一套欄位，graphs.rs moss_control）
-  const mossCtl = fam() === "moss" && S.mode === "txt2img";
-  F("controlBox").hidden = !mossCtl && (noLllite || !(S.mode === "txt2img" || S.mode === "img2img"));
-  for (const id of ["ctrlTypeWrap", "ctrlPreWrap", "ctrlInvertRow"]) F(id).hidden = mossCtl;
-  F("ctrlMossRow").hidden = !mossCtl;
+  // MOSS 不顯示構圖控制；構圖控制僅適用於 Anima 的文生圖與圖生圖
+  F("controlBox").hidden = noLllite || !(S.mode === "txt2img" || S.mode === "img2img");
+  for (const id of ["ctrlTypeWrap", "ctrlPreWrap", "ctrlInvertRow"]) F(id).hidden = false;
+  if (F("ctrlMossRow")) F("ctrlMossRow").hidden = true;
   fillControlModels();
   F("hiresBox").hidden = true;
   F("ipMethodRow").hidden = noLllite;
@@ -1474,11 +1435,26 @@ const loraDisplayTitle = (l) => {
 };
 
 // ---------------------------------------------------------------- LoRA 疊加
+const parseLoraStrength = (v) => {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+};
+
 export function addLora(l) {
   const t = l.title || baseName(l.name);
   const existing = S.loras.find((x) => x.name === l.name);
   const meta = (app.state?.models?.loras || []).find((x) => x.name === l.name);
   const info = loras.getLoraInfo?.(l.name);
+  const presetStrength =
+    parseLoraStrength(l.lm_strength) ??
+    parseLoraStrength(l.strength) ??
+    parseLoraStrength(info?.lm_strength) ??
+    parseLoraStrength(info?.strength) ??
+    parseLoraStrength(meta?.strength);
 
   const rawTrigs = [
     ...(Array.isArray(l.triggers) ? l.triggers : (l.triggers ? [l.triggers] : [])),
@@ -1493,13 +1469,13 @@ export function addLora(l) {
 
   if (existing) {
     existing.enabled = true;
-    if (l.strength != null) existing.strength = l.strength;
+    if (presetStrength !== null) existing.strength = presetStrength;
     if (uniqueTrigs.length) existing.triggers = uniqueTrigs;
     if (t) existing.title = t;
   } else {
     S.loras.push({
       name: l.name,
-      strength: l.strength ?? 1,
+      strength: presetStrength ?? 1,
       enabled: true,
       title: t,
       min: l.min,
@@ -1561,6 +1537,122 @@ export function removeLora(index) {
   toast(`已移除「${l.title || l.name}」`, "ok");
 }
 
+export function moveLora(from, to, after = false) {
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
+  if (from < 0 || from >= S.loras.length || to < 0 || to >= S.loras.length) return false;
+  let dest = after ? to + 1 : to;
+  if (from < dest) dest -= 1;
+  if (from === dest) return false;
+  const [item] = S.loras.splice(from, 1);
+  S.loras.splice(dest, 0, item);
+  renderLoras();
+  save();
+  return true;
+}
+
+let loraDrag = null;
+
+function clearLoraDragMarks(box) {
+  if (!box) return;
+  for (const x of box.querySelectorAll(".lora-item.before, .lora-item.after")) {
+    x.classList.remove("before", "after");
+  }
+}
+
+function stopLoraDrag() {
+  const d = loraDrag;
+  loraDrag = null;
+  if (!d) return null;
+  if (typeof document !== "undefined") {
+    document.removeEventListener("pointermove", d.onMove);
+    document.removeEventListener("pointerup", d.onUp);
+    document.removeEventListener("pointercancel", d.onCancel);
+    document.removeEventListener("keydown", d.onKey, true);
+    document.body?.classList?.remove("lora-dragging");
+  }
+  d.ghost?.remove?.();
+  d.row?.classList?.remove("dragging");
+  clearLoraDragMarks(d.box);
+  return d;
+}
+
+function findLoraDropTarget(box, fromIndex, clientY) {
+  const rows = [...box.querySelectorAll(".lora-item")];
+  let best = null;
+  let bestDist = Infinity;
+  rows.forEach((r, idx) => {
+    if (idx === fromIndex || typeof r.getBoundingClientRect !== "function") return;
+    const rect = r.getBoundingClientRect();
+    const mid = rect.top + rect.height / 2;
+    const dist = Math.abs(clientY - mid);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = { row: r, index: idx, after: clientY > mid };
+    }
+  });
+  return best;
+}
+
+function startLoraPointerDrag(e, box, row, index, label) {
+  if ((e.button != null && e.button !== 0) || S.loras.length <= 1) return;
+  if (e.target?.closest?.("input, button, .lora-note")) return;
+  e.preventDefault();
+  stopLoraDrag();
+  const state = {
+    box,
+    row,
+    from: index,
+    label,
+    startX: e.clientX ?? 0,
+    startY: e.clientY ?? 0,
+    moving: false,
+    ghost: null,
+    target: null,
+    onMove(ev) {
+      const cx = ev.clientX ?? 0;
+      const cy = ev.clientY ?? 0;
+      if (!state.moving) {
+        if (Math.hypot(cx - state.startX, cy - state.startY) < 4) return;
+        state.moving = true;
+        row.classList.add("dragging");
+        if (typeof document !== "undefined" && document.body) {
+          document.body.classList.add("lora-dragging");
+          state.ghost = el("div", { class: "lora-drag-ghost" }, state.label);
+          document.body.append(state.ghost);
+        }
+      }
+      if (state.ghost?.style) {
+        state.ghost.style.transform = `translate(${cx + 12}px, ${cy + 10}px)`;
+      }
+      clearLoraDragMarks(box);
+      const t = findLoraDropTarget(box, state.from, cy);
+      state.target = t;
+      if (t) t.row.classList.add(t.after ? "after" : "before");
+    },
+    onUp() {
+      const d = stopLoraDrag();
+      if (d?.moving && d.target) moveLora(d.from, d.target.index, d.target.after);
+    },
+    onCancel() {
+      stopLoraDrag();
+    },
+    onKey(ev) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        stopLoraDrag();
+      }
+    },
+  };
+  loraDrag = state;
+  if (typeof document !== "undefined") {
+    document.addEventListener("pointermove", state.onMove);
+    document.addEventListener("pointerup", state.onUp);
+    document.addEventListener("pointercancel", state.onCancel);
+    document.addEventListener("keydown", state.onKey, true);
+  }
+}
+
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // 強度對照：其他設定與種子都固定，只改這個 LoRA 的強度，各生成一張
@@ -1597,13 +1689,13 @@ export function renderLoras() {
   const ot = isOfficialTurbo();
   if (S.officialTurbo !== undefined && ot !== S.officialTurbo) { S.officialTurbo = ot; modelDefaults(); }
   S.officialTurbo = ot;
-  F("mossFast").checked = fastOn();
-  F("mossDeband").checked = debandOn();
   const box = F("loraStack");
+  stopLoraDrag();
   box.innerHTML = "";
   renderTrig();
   if (!S.loras.length) return box.append(el("div", { class: "muted sm" }, "沒有使用 LoRA"));
   const meta = Object.fromEntries((app.state?.models?.loras || []).map((x) => [x.name, x]));
+  const canDrag = S.loras.length > 1;
   S.loras.forEach((l, i) => {
     const bad = mismatch(l);
     const note = bad
@@ -1612,7 +1704,9 @@ export function renderLoras() {
         : `這個 LoRA 是 ${famLabel(loraFam(l))} 用的，目前的模型用不了，生成時會略過。`)
       : meta[l.name]?.note || "";
     const dispName = loraDisplayTitle(l);
-    const row = el("div", { class: "lora-item" + (l.enabled && !bad ? "" : " off") + (bad ? " mismatch" : "") },
+    const grip = el("span", { class: "lora-grip", title: canDrag ? "拖曳調整 LoRA 先後順序" : "加入多個 LoRA 後可拖曳排序", "aria-label": "拖曳排序" }, "⠿");
+    const row = el("div", { class: "lora-item" + (canDrag ? " can-drag" : "") + (l.enabled && !bad ? "" : " off") + (bad ? " mismatch" : ""), "data-idx": String(i) },
+      grip,
       el("input", { type: "checkbox", checked: l.enabled, title: "暫時停用", onchange: (e) => { l.enabled = e.target.checked; renderLoras(); save(); } }),
       el("span", { class: "nm", title: (note ? note + "\n\n" : "") + l.name }, dispName),
       el("input", { type: "range", min: l.min ?? -1, max: l.max ?? 2, step: 0.05, value: l.strength ?? 1, title: "左右拖曳調整強度",
@@ -1623,6 +1717,9 @@ export function renderLoras() {
       el("button", { class: "icon", title: "移除", onclick: () => removeLora(i) }, "✕"),
       note ? el("div", { class: "lora-note" + (S.openNotes.has(l.name) ? " open" : ""), title: "點一下展開／收合",
         onclick: (e) => { S.openNotes.has(l.name) ? S.openNotes.delete(l.name) : S.openNotes.add(l.name); e.currentTarget.classList.toggle("open"); } }, note) : null);
+    if (canDrag) {
+      row.addEventListener("pointerdown", (e) => startLoraPointerDrag(e, box, row, i, dispName));
+    }
     box.append(row);
   });
 }
@@ -1980,8 +2077,6 @@ export function collectParams() {
     if (F("ctrlModel")?.value) p.control.model = F("ctrlModel").value;
     if (CTRL_PRE_MODEL[ctrlPre] && F("ctrlPreModel")?.value) p.control.preprocess_model = F("ctrlPreModel").value;
     if (fam() === "moss") {
-      if (S.mode === "txt2img" && p.control.enabled) p.moss_control = { enabled: true, image: p.control.image, depth: F("ctrlMossDepth").checked,
-        color: F("ctrlMossColor").checked, strength: p.control.strength, end: p.control.end, adapter: controlLora()?.name };
       delete p.control;
     }
   }
@@ -2379,11 +2474,6 @@ async function generate() {
   } else if (S.mode !== "txt2img" && !p.init_image) return toast("請先放入一張圖片", "err");
   if (S.mode === "inpaint" && !p.mask) return toast("請先按「畫遮罩」塗出要重繪的區域", "err");
   if (p.control?.enabled && !p.control.image) return toast("構圖控制需要一張控制圖", "err");
-  if (fam() === "moss" && S.mode === "txt2img" && F("ctrlOn").checked) {
-    if (!S.ctrl?.name) return toast("構圖控制需要一張參考圖：拖進控制圖那一格", "err");
-    if (!F("ctrlMossDepth").checked && !F("ctrlMossColor").checked) return toast("深度、色塊至少勾一個", "err");
-    if (!controlLora()) return fetchListed(MOSS_CONTROL.rel, " MOSS 色彩／深度控制轉接器", "300 MB", () => toast("下載好了，再按一次生成", "ok"));
-  }
   if (fam() === "moss" && F("mossTe").value === "4b" && !(await have4b())) return;
   if (S.mode === "sheet") {
     if (!p.sheet.req) return toast("請先寫「修改要求」，或從常用要求挑一個", "err");

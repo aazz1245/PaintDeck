@@ -411,7 +411,8 @@ function addLora(l, withTriggers) {
   if (!P || running) return;
   P.loras = P.loras || [];
   if (P.loras.some((x) => x.name === l.name)) return toast("這個 LoRA 已經在清單裡了");
-  P.loras.push({ name: l.name, strength: 0.8, enabled: true });
+  const strength = loras.resolveLoraStrength ? loras.resolveLoraStrength(l, 0.8) : (l.lm_strength ?? l.strength ?? 0.8);
+  P.loras.push({ name: l.name, strength, enabled: true });
   if (withTriggers && l.triggers?.length) {
     const cur = F("cmTrigger").value.trim();
     const add = l.triggers.map((t) => String(t).replace(/[,\s]+$/, "")).filter((t) => t && !cur.includes(t));

@@ -36,6 +36,10 @@ impl Hub {
     pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
         self.0.subscribe()
     }
+
+    pub fn receiver_count(&self) -> usize {
+        self.0.receiver_count()
+    }
 }
 
 impl Default for Hub {

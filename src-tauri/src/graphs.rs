@@ -52,6 +52,13 @@ pub fn is_fast_sdxl(model: &str) -> bool {
 }
 const MOSS_SHIFT: f64 = 5.0;
 const MOSS_SKIP_LAYERS: &str = "22";
+/// MOSS-Image-Base Turbo v1.1 官方推薦的 tail-dense (p=1.4) ManualSigmas（10 步高品質／8 步快速草稿）
+const MOSS_TURBO_SIGMAS_10: [f64; 10] = [
+    1.0, 0.969227, 0.931772, 0.885356, 0.827131, 0.75318, 0.657021, 0.531609, 0.369718, 0.172414,
+];
+const MOSS_TURBO_SIGMAS_8: [f64; 8] = [
+    1.0, 0.96038, 0.909586, 0.843099, 0.75318, 0.628728, 0.456853, 0.222039,
+];
 const TILED_ABOVE: i64 = 2_400_000;
 const TURBO_T: [f64; 6] = [1.0, 0.9375, 0.875, 0.75, 0.5, 0.25];
 /// 官方 Qwen-Image-2.1-Turbo 的 8 步排程（Hugging Face model_index.json 的 sample_sigmas，不隨尺寸位移）
@@ -61,6 +68,46 @@ const OFFICIAL_TURBO_SIGMAS: [f64; 8] = [
 
 pub fn is_turbo_lora(name: &str) -> bool {
     name.to_lowercase().contains("turbo")
+}
+
+/// MOSS-Image-Base Turbo（v1 / v1.1 完整模型，或掛載官方 moss_base_turbo* 加速 LoRA）
+pub fn is_moss_turbo(p: &Value) -> bool {
+    let model = s(p.get("model"), "").to_lowercase();
+    if model.contains("turbo") {
+        return true;
+    }
+    match p.get("loras") {
+        Some(Value::Array(ls)) => ls.iter().any(|l| {
+            let n = s(l.get("name"), "").to_lowercase().replace('-', "_");
+            l.get("enabled").map(|v| truthy(Some(v))).unwrap_or(true)
+                && f(l.get("strength"), 1.0) != 0.0
+                && n.contains("moss_base_turbo")
+        }),
+        _ => false,
+    }
+}
+
+/// MOSS-Image-Base Turbo v1.1 官方 tail-dense 排程（僅 10 步與 8 步）；改圖（denoise < 1）從 denoise 截斷
+pub fn moss_turbo_sigmas(steps: i64, denoise: f64) -> Option<String> {
+    let base: &[f64] = match steps {
+        10 => &MOSS_TURBO_SIGMAS_10,
+        8 => &MOSS_TURBO_SIGMAS_8,
+        _ => return None,
+    };
+    let mut ts: Vec<f64> = if denoise >= 0.999 {
+        base.to_vec()
+    } else {
+        std::iter::once(denoise)
+            .chain(base.iter().copied().filter(|t| *t < denoise))
+            .collect()
+    };
+    ts.push(0.0);
+    Some(
+        ts.iter()
+            .map(|t| format!("{t:.6}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 /// 官方 Turbo：完整模型（qwen_image_2.1_turbo_*），或原版／微調模型掛官方 Turbo LoRA（qwen_image_2.1_turbo_lora_*）
@@ -383,9 +430,9 @@ impl Graph {
     fn sdxl(&self) -> bool {
         self.family == "sdxl"
     }
-    /// 一般 CLIPTextEncode 家族的負面條件。Krea 2 在 CFG ≤ 1（Turbo）時跟官方範本一樣把正面條件歸零當負面，省掉一次 4B 編碼
+    /// 一般 CLIPTextEncode 家族的負面條件。Krea 2／MOSS 在 CFG ≤ 1（Turbo）時直接歸零省掉一次文字編碼
     fn neg_text(&mut self, pos: &Ref, negative: &str, cfg: f64) -> Ref {
-        if self.krea2() && cfg <= 1.0 {
+        if (self.krea2() || self.moss()) && cfg <= 1.0 {
             return self.add("ConditioningZeroOut", json!({"conditioning": pos}));
         }
         self.text(negative)
@@ -625,8 +672,8 @@ fn model_chain(g: &mut Graph, p: &Value, lll: Vec<Lllite>) -> Ref {
     if g.moss() {
         // 原生 MOSS 的時間步倍率是 1：不能用 ModelSamplingSD3（它固定乘 1000，2026-10-17 實測整張變雜訊），AuraFlow 這個是倍率 1
         m = g.add("ModelSamplingAuraFlow", json!({"model": m, "shift": MOSS_SHIFT}));
-        // 官方：負面那一路跳過第 22 層（CFG 1 時沒有負面那一路，不用接）
-        if f(p.get("cfg"), 0.0) > 1.0 {
+        // 官方：負面那一路跳過第 22 層（CFG 1 或 MOSS Turbo 蒸餾模型嚴格不接 SLG）
+        if f(p.get("cfg"), 0.0) > 1.0 && !is_moss_turbo(p) {
             m = g.add(
                 "SkipLayerGuidanceDiTSimple",
                 json!({"model": m, "double_layers": "", "single_layers": MOSS_SKIP_LAYERS, "start_percent": 0.0, "end_percent": 1.0}),
@@ -902,6 +949,31 @@ fn sample(
     } else {
         i(p.get("steps"), 0)
     };
+    let scheduler = s(p.get("scheduler"), "simple");
+    if g.moss() && is_moss_turbo(p) && scheduler == "simple" {
+        if let Some(sig_str) = moss_turbo_sigmas(st, denoise) {
+            // MOSS-Image-Base Turbo v1.1 官方推薦工作流：BasicGuider(CFG<=1)／CFGGuider + ManualSigmas(tail-dense p=1.4) + SamplerCustomAdvanced
+            let cfg = f(p.get("cfg"), 1.0);
+            let guider = if cfg <= 1.0 {
+                g.add("BasicGuider", json!({"model": model, "conditioning": pos}))
+            } else {
+                g.add(
+                    "CFGGuider",
+                    json!({"model": model, "positive": pos, "negative": neg, "cfg": cfg}),
+                )
+            };
+            let noise = g.add("RandomNoise", json!({"noise_seed": seed}));
+            let sampler = g.add(
+                "KSamplerSelect",
+                json!({"sampler_name": raw(p, "sampler", json!("euler"))}),
+            );
+            let sigmas = g.add("ManualSigmas", json!({"sigmas": sig_str}));
+            return g.add(
+                "SamplerCustomAdvanced",
+                json!({"noise": noise, "guider": guider, "sampler": sampler, "sigmas": sigmas, "latent_image": latent}),
+            );
+        }
+    }
     g.add("KSampler", json!({
         "model": model, "positive": pos, "negative": neg, "latent_image": latent, "seed": seed, "steps": st,
         "cfg": f(p.get("cfg"), 0.0), "sampler_name": raw(p, "sampler", json!("euler")),
@@ -2027,12 +2099,85 @@ mod tests {
         let ks = by("KSampler").unwrap();
         assert_eq!(ks["inputs"]["scheduler"], "sgm_uniform");
         assert_eq!(info["family"], "moss");
-        // CFG 1：沒有負面那一路，不接跳層
+        // CFG 1：沒有負面那一路，不接跳層，改用 ConditioningZeroOut 省一次 9B 編碼
         let mut p1 = p.clone();
         p1["cfg"] = json!(1);
         let (n1, _) = build(&p1, &dir, 0).unwrap();
         assert!(!n1.values().any(|v| v["class_type"] == "SkipLayerGuidanceDiTSimple"));
         assert!(n1.values().any(|v| v["class_type"] == "ModelSamplingAuraFlow"));
+        assert!(n1.values().any(|v| v["class_type"] == "ConditioningZeroOut"));
+    }
+
+    #[test]
+    fn moss_turbo_txt2img_and_lora_graph() {
+        let dir = std::env::temp_dir();
+        let by = |n: &Map<String, Value>, c: &str| {
+            n.values().filter(|v| v["class_type"] == c).cloned().collect::<Vec<_>>()
+        };
+        // 1. 完整 MOSS-Image-Base Turbo v1.1（10 步、CFG 1、euler、simple）：
+        //    ModelSamplingAuraFlow(5.0) + 無 SLG + BasicGuider + ManualSigmas(10 步 tail-dense) + SamplerCustomAdvanced
+        let p = json!({
+            "mode": "txt2img", "family": "moss",
+            "model": "moss_base_turbo_v1.1_int8_convrot.safetensors",
+            "prompt": "a courier woman on a rain-slicked bridge", "negative": "blurry",
+            "seed": 42, "width": 1024, "height": 1024,
+            "steps": 10, "cfg": 1, "sampler": "euler", "scheduler": "simple"
+        });
+        let (n, info) = build(&p, &dir, 0).unwrap();
+        assert_eq!(info["family"], "moss");
+        assert_eq!(by(&n, "ModelSamplingAuraFlow")[0]["inputs"]["shift"], 5.0);
+        assert!(by(&n, "SkipLayerGuidanceDiTSimple").is_empty());
+        assert_eq!(by(&n, "BasicGuider").len(), 1);
+        assert!(by(&n, "CFGGuider").is_empty());
+        assert_eq!(by(&n, "CLIPTextEncode").len(), 1, "CFG 1 走 ConditioningZeroOut 省掉負面編碼");
+        assert_eq!(by(&n, "SamplerCustomAdvanced").len(), 1);
+        assert!(by(&n, "KSampler").is_empty());
+        let sig10 = by(&n, "ManualSigmas")[0]["inputs"]["sigmas"].as_str().unwrap().to_string();
+        assert!(sig10.starts_with("1.000000, 0.969227") && sig10.ends_with("0.172414, 0.000000"));
+        assert_eq!(sig10.split(',').count(), 11);
+
+        // 2. 8 步快速草稿：自動切換至官方 8 步 tail-dense ManualSigmas
+        let mut p8 = p.clone();
+        p8["steps"] = json!(8);
+        let (n8, _) = build(&p8, &dir, 0).unwrap();
+        let sig8 = by(&n8, "ManualSigmas")[0]["inputs"]["sigmas"].as_str().unwrap().to_string();
+        assert!(sig8.starts_with("1.000000, 0.960380") && sig8.ends_with("0.222039, 0.000000"));
+        assert_eq!(sig8.split(',').count(), 9);
+
+        // 3. 即使手動調高 CFG > 1，MOSS Turbo 仍嚴格關閉 SLG，並改用 CFGGuider
+        let mut p_cfg = p.clone();
+        p_cfg["cfg"] = json!(2.0);
+        let (nc, _) = build(&p_cfg, &dir, 0).unwrap();
+        assert!(by(&nc, "SkipLayerGuidanceDiTSimple").is_empty());
+        assert_eq!(by(&nc, "CFGGuider").len(), 1);
+        assert!(by(&nc, "BasicGuider").is_empty());
+
+        // 4. 自訂非 simple 排程或非 8/10 步數時回落標準 KSampler（仍關閉 SLG）
+        let mut p_custom = p.clone();
+        p_custom["scheduler"] = json!("sgm_uniform");
+        let (n_cus, _) = build(&p_custom, &dir, 0).unwrap();
+        assert_eq!(by(&n_cus, "KSampler").len(), 1);
+        assert!(by(&n_cus, "ManualSigmas").is_empty());
+        assert!(by(&n_cus, "SkipLayerGuidanceDiTSimple").is_empty());
+
+        // 5. 普通 Base 模型掛載 moss_base_turbo LoRA 亦自動觸發 Turbo 建圖
+        let p_lora = json!({
+            "mode": "txt2img", "family": "moss",
+            "model": "OneObsession_BASE_v2-INT8.safetensors",
+            "prompt": "a cat", "negative": "",
+            "seed": 7, "width": 1024, "height": 1024,
+            "steps": 10, "cfg": 1, "sampler": "euler", "scheduler": "simple",
+            "loras": [{"name": "moss\\moss_base_turbo_v1.1_comfy_fused_qkv.safetensors", "strength": 1.0, "enabled": true}]
+        });
+        let (nl, _) = build(&p_lora, &dir, 0).unwrap();
+        assert_eq!(by(&nl, "BasicGuider").len(), 1);
+        assert_eq!(by(&nl, "ManualSigmas").len(), 1);
+        assert!(by(&nl, "SkipLayerGuidanceDiTSimple").is_empty());
+
+        // 6. denoise < 1 截斷測試（圖生圖／SAM 修臉）
+        let sig_cut = moss_turbo_sigmas(10, 0.6).unwrap();
+        assert!(sig_cut.starts_with("0.600000, 0.531609") && sig_cut.ends_with("0.000000"));
+        assert!(moss_turbo_sigmas(12, 1.0).is_none());
     }
 
     #[test]

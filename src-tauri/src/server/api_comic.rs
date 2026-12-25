@@ -1122,6 +1122,7 @@ async fn finish_fix(app: &Shared, id: &str, page: i64, title: &str, img: image::
     let params = json!({"mode": "multiref", "model": crate::graphs::STRIP_QWEN, "prompt": title, "seed": seed0, "width": w, "height": h,
                         "comic": {"id": id, "kind": "fix", "from": page}});
     let nid = app.db.add_image(&fname, "AnimaWeb", "output", &info, &params, None).map_err(|e| e.to_string())?;
+    super::api_gallery::notify_gallery(app, "add");
     update(app, id, |p| {
         if let Some(r) = p["runs"].as_array_mut().and_then(|a| a.iter_mut().find(|r| r["page"].as_i64() == Some(page))) {
             r["fix"] = json!(nid);

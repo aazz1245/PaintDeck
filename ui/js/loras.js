@@ -21,6 +21,34 @@ let lmOnline = false;
 let lmLoaded = false;
 let lmRecipes = [];
 let lmMetaSynced = false;
+let lmSyncPromise = null;
+
+function parseFiniteNum(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+export function parseUsageTipsStrength(usageTips) {
+  if (!usageTips) return null;
+  let obj = usageTips;
+  if (typeof usageTips === "string") {
+    try { obj = JSON.parse(usageTips); } catch { return null; }
+  }
+  if (!obj || typeof obj !== "object") return null;
+  return parseFiniteNum(obj.strength);
+}
+
+export function resolveLoraStrength(l, fallback = 1) {
+  const lm = parseFiniteNum(l?.lm_strength);
+  if (lm !== null) return lm;
+  const meta = parseFiniteNum(l?.strength);
+  if (meta !== null) return meta;
+  return fallback;
+}
 
 const KIND_ZH = { style: "畫風", character: "角色", clothing: "服裝", concept: "概念", pose: "姿勢", detail: "細節", lighting: "光影", other: "其他" };
 const KINDS = Object.entries(KIND_ZH);
@@ -54,10 +82,11 @@ export function init() {
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const strength = parseFiniteNum(e.data.strength) ?? resolveLoraStrength(canonical, 1.0);
       const gen = await import("./gen.js");
       gen.addLora({
         name: loraName,
-        strength: 1.0,
+        strength,
         title: title,
         triggers: flatTriggers
       });
@@ -72,12 +101,16 @@ export function init() {
       const gen = await import("./gen.js");
       gen.applyLoraRecipe({
         name: e.data.recipeName || "LoRA 配方",
-        loras: (e.data.loras || []).map((x) => ({
-          name: x.name.endsWith(".safetensors") || x.name.endsWith(".pt") ? x.name : `${x.name}.safetensors`,
-          strength: 1.0,
-          title: x.title || x.name,
-          triggers: x.triggers || []
-        }))
+        loras: (e.data.loras || []).map((x) => {
+          const canonical = resolveCanonicalLora(x.name);
+          const strength = parseFiniteNum(x.strength) ?? parseFiniteNum(x.weight) ?? resolveLoraStrength(canonical, 1.0);
+          return {
+            name: canonical?.name || (x.name.endsWith(".safetensors") || x.name.endsWith(".pt") ? x.name : `${x.name}.safetensors`),
+            strength,
+            title: x.title || canonical?.title || x.name,
+            triggers: x.triggers || canonical?.triggers || []
+          };
+        })
       });
       app.showPage("gen");
     }
@@ -136,7 +169,17 @@ function setPageView(mode) {
 }
 
 export function onState(st) {
+  const prevByName = new Map((list || []).map((x) => [x.name, x]));
   list = (st.models?.loras || []).slice().sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (a.title || a.name).localeCompare(b.title || b.name));
+  for (const l of list) {
+    const prev = prevByName.get(l.name);
+    if (!prev) continue;
+    if (l.lm_strength == null && prev.lm_strength != null) l.lm_strength = prev.lm_strength;
+    if (!l.lm_preview_url && prev.lm_preview_url) l.lm_preview_url = prev.lm_preview_url;
+  }
+  if (st.online !== false && list.length && !lmMetaSynced && typeof fetch === "function") {
+    syncLmData();
+  }
   if (app.page === "loras") {
     fillFilters();
     renderPage(true);
@@ -167,42 +210,56 @@ export function showPage() {
 }
 
 // ---------------------------------------------------------------- 同步 Lora-Manager 豐富資料
-async function syncLmData() {
-  try {
-    const ctrl = new AbortController();
-    const tm = setTimeout(() => ctrl.abort(), 3500);
+export function syncLmData() {
+  if (typeof fetch !== "function") return Promise.resolve();
+  if (lmSyncPromise) return lmSyncPromise;
+  lmSyncPromise = (async () => {
+    let tm = null;
+    try {
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const opts = ctrl ? { signal: ctrl.signal } : undefined;
+      if (ctrl) tm = setTimeout(() => ctrl.abort(), 5000);
 
-    // 1. 同步配方
-    const rRes = await fetch(`${LM_ORIGIN}/api/lm/recipes`, { signal: ctrl.signal }).catch(() => null);
-    if (rRes?.ok) {
-      const rData = await rRes.json();
-      lmRecipes = rData.items || [];
-    }
-
-    // 2. 同步 LoRA 預覽圖與觸發詞
-    let page = 1;
-    let items = [];
-    while (page <= 5) {
-      const resp = await fetch(`${LM_ORIGIN}/api/lm/loras/list?page=${page}&page_size=100`, { signal: ctrl.signal }).catch(() => null);
-      if (!resp?.ok) break;
-      const data = await resp.json();
-      if (!data.items?.length) break;
-      items.push(...data.items);
-      if (items.length >= (data.total || 0)) break;
-      page++;
-    }
-    clearTimeout(tm);
-
-    if (items.length) {
-      const map = new Map();
-      for (const it of items) {
-        if (it.file_name) map.set(it.file_name.toLowerCase(), it);
+      // 1. 同步配方
+      const rRes = await fetch(`${LM_ORIGIN}/api/lm/recipes`, opts).catch(() => null);
+      if (rRes?.ok) {
+        const rData = await rRes.json();
+        lmRecipes = rData.items || [];
       }
 
-      for (const l of list) {
-        const b = baseName(l.name).toLowerCase();
-        const found = map.get(b);
-        if (found) {
+      // 2. 同步 LoRA 預覽圖、觸發詞與預設強度（usage_tips.strength）
+      let page = 1;
+      let items = [];
+      let totalPages = 50;
+      while (page <= totalPages && page <= 50) {
+        const resp = await fetch(`${LM_ORIGIN}/api/lm/loras/list?page=${page}&page_size=100`, opts).catch(() => null);
+        if (!resp?.ok) break;
+        const data = await resp.json();
+        if (!data.items?.length) break;
+        items.push(...data.items);
+        if (data.total_pages && Number.isFinite(data.total_pages)) totalPages = data.total_pages;
+        if (data.total && items.length >= data.total) break;
+        page++;
+      }
+
+      if (items.length) {
+        const normRel = (s) => (s || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\.(safetensors|pt|bin|ckpt)$/i, "").toLowerCase();
+        const byPath = new Map();
+        const byBase = new Map();
+        for (const it of items) {
+          if (!it.file_name) continue;
+          const b = it.file_name.toLowerCase();
+          if (!byBase.has(b)) byBase.set(b, it);
+          const rel = normRel(it.folder ? `${it.folder}/${it.file_name}` : it.file_name);
+          if (rel) byPath.set(rel, it);
+        }
+
+        const targets = new Set([...(list || []), ...(app.state?.models?.loras || [])]);
+        for (const l of targets) {
+          const rel = normRel(l.name);
+          const b = baseName(l.name).toLowerCase();
+          const found = byPath.get(rel) || byBase.get(b);
+          if (!found) continue;
           if (!l.preview && !l.local_preview && found.preview_url) {
             l.lm_preview_url = found.preview_url;
           }
@@ -215,14 +272,24 @@ async function syncLmData() {
           if (found.model_name && !l.title) {
             l.title = found.model_name;
           }
+          const presetStrength = parseUsageTipsStrength(found.usage_tips);
+          if (presetStrength !== null) {
+            l.lm_strength = presetStrength;
+          } else {
+            delete l.lm_strength;
+          }
         }
+        lmMetaSynced = true;
+        if (typeof document !== "undefined" && !$("#loraPicker")?.hidden) renderPicker();
       }
-      lmMetaSynced = true;
-      if (!$("#loraPicker")?.hidden) renderPicker();
+    } catch (err) {
+      console.warn("syncLmData error:", err);
+    } finally {
+      if (tm) clearTimeout(tm);
+      lmSyncPromise = null;
     }
-  } catch (err) {
-    console.warn("syncLmData error:", err);
-  }
+  })();
+  return lmSyncPromise;
 }
 
 export function resolveCanonicalLora(inputName) {
@@ -396,7 +463,7 @@ function row(l) {
       l.triggers?.length ? el("div", { class: "trig", title: l.triggers.join(", ") }, "觸發詞：" + l.triggers.join(", ")) : null),
     el("div", { class: "ft" },
       el("span", { class: "sub" }, "強度"),
-      el("input", { type: "number", step: 0.05, min: -2, max: 3, value: l.strength ?? 0.8, style: "width:62px", "aria-label": "預設強度", onchange: (e) => setMeta(l, { strength: +e.target.value }) }),
+      el("input", { type: "number", step: 0.05, min: -2, max: 3, value: resolveLoraStrength(l, 0.8), style: "width:62px", "aria-label": "預設強度", onchange: (e) => setMeta(l, { strength: +e.target.value }) }),
       el("button", { class: "btn sm primary", onclick: add }, "加到生成"),
       el("button", { class: "btn sm", onclick: () => openPreview(l) }, "換預覽圖"),
       el("button", { class: "btn sm", onclick: () => editTriggers(l) }, "改觸發詞"),
@@ -418,7 +485,7 @@ function card(l) {
       agentDesc(l),
       el("div", { class: "ft" },
         el("span", { class: "sub" }, "預設強度"),
-        el("input", { type: "number", step: 0.05, min: -2, max: 3, value: l.strength ?? 0.8, style: "width:70px", onchange: (e) => setMeta(l, { strength: +e.target.value }) })),
+        el("input", { type: "number", step: 0.05, min: -2, max: 3, value: resolveLoraStrength(l, 0.8), style: "width:70px", onchange: (e) => setMeta(l, { strength: +e.target.value }) })),
       el("div", { class: "ft" },
         el("button", { class: "btn sm primary", onclick: () => { import("./gen.js").then((g) => { g.addLora(l, true); app.showPage("gen"); toast(`已加入「${title(l)}」`, "ok"); }); } }, "加到生成"),
         el("button", { class: "btn sm", onclick: () => editTriggers(l) }, "改觸發詞"),
@@ -496,8 +563,7 @@ function openPickerMenu(e, l) {
       toast(`已複製路徑：${l.name}`, "ok");
     }),
     item("➕ 插入此 LoRA", () => {
-      pickCb(l);
-      closeModal("#loraPicker");
+      pickLora(l);
     })
   );
 
@@ -513,6 +579,7 @@ function openPickerMenu(e, l) {
 
 async function setMeta(l, patch, rerender) {
   Object.assign(l, await api("/api/loras/meta", { json: { name: l.name, ...patch } }));
+  if (Object.prototype.hasOwnProperty.call(patch, "strength")) delete l.lm_strength;
   if (rerender) await app.refreshState();
   if (!$("#loraPicker")?.hidden) renderPicker();
 }
@@ -736,6 +803,14 @@ function fillPickerFolders(items) {
   sel.value = [...sel.options].some((o) => o.value === oldVal) ? oldVal : "";
 }
 
+async function pickLora(l) {
+  closeModal("#loraPicker");
+  if (lmSyncPromise) {
+    await Promise.race([lmSyncPromise, new Promise((r) => setTimeout(r, 500))]);
+  }
+  pickCb(l);
+}
+
 function renderPicker() {
   if (pickerTab === "recipe") {
     renderRecipePicker();
@@ -755,13 +830,15 @@ function renderPicker() {
   const matches = usable.filter((x) => matchFolder(x, folder) && match(x, q));
   askCovers(matches.slice(0, pickShown + 80));
   for (const l of matches.slice(0, pickShown + 80)) {
-    const pick = () => { closeModal("#loraPicker"); pickCb(l); };
+    const pick = () => pickLora(l);
+    const presetStr = parseFiniteNum(l.lm_strength) ?? parseFiniteNum(l.strength);
+    const presetBadge = presetStr !== null ? el("span", { class: "badge", title: `預設強度：${presetStr}` }, `強度 ${presetStr}`) : null;
     if (asList) {
       // 列表：一行一個，小縮圖＋名稱＋家族＋觸發詞，按整行就選
       g.append(el("div", { class: "card pick lrow", onclick: pick },
         ph(l),
         el("div", { class: "bd" },
-          el("div", { class: "t" }, (l.fav ? "★ " : "") + title(l), modelLabel(l) ? el("span", { class: "badge fam" }, modelLabel(l)) : null),
+          el("div", { class: "t" }, (l.fav ? "★ " : "") + title(l), modelLabel(l) ? el("span", { class: "badge fam" }, modelLabel(l)) : null, presetBadge),
           l.triggers?.length ? el("div", { class: "trig", title: l.triggers.join(", ") }, l.triggers.slice(0, 6).join(", ")) : null,
           l.note ? el("div", { class: "st", title: l.note }, l.note) : null)));
       const row = g.lastElementChild;
@@ -769,9 +846,9 @@ function renderPicker() {
       continue;
     }
     const cardEl = el("div", { class: "card pick", onclick: pick,
-      title: `${l.folder || folderOf(l.name) ? `${l.folder || folderOf(l.name)} / ` : ""}${title(l)}\n【右鍵：更多工具／重命名】` },
+      title: `${l.folder || folderOf(l.name) ? `${l.folder || folderOf(l.name)} / ` : ""}${title(l)}${presetStr !== null ? `\n預設強度：${presetStr}` : ""}\n【右鍵：更多工具／重命名】` },
       ph(l, { style: "aspect-ratio:1" }),
-      el("div", { class: "bd" }, el("div", { class: "t" }, title(l)), l.triggers?.length ? el("div", { class: "trig" }, l.triggers.slice(0, 4).join(", ")) : null,
+      el("div", { class: "bd" }, el("div", { class: "t" }, title(l), presetBadge), l.triggers?.length ? el("div", { class: "trig" }, l.triggers.slice(0, 4).join(", ")) : null,
         l.note ? el("div", { class: "pick-note", title: l.note }, l.note) : null));
     cardEl.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); openPickerMenu(e, l); });
     g.append(cardEl);
@@ -815,7 +892,10 @@ function renderRecipePicker() {
   }
 
   for (const r of matches) {
-    const lorasList = (r.loras || []).map((x) => `${x.file_name || x.name} (${x.strength || x.weight || 1})`).join("、 ");
+    const lorasList = (r.loras || []).map((x) => {
+      const s = parseFiniteNum(x.strength) ?? parseFiniteNum(x.weight) ?? 1;
+      return `${x.file_name || x.name} (${s})`;
+    }).join("、 ");
     const previewStyle = r.file_path ? `background-image:url("${LM_ORIGIN}/api/lm/previews?path=${encodeURIComponent(r.file_path)}")` : "";
 
     const cardEl = el(
@@ -827,12 +907,17 @@ function renderRecipePicker() {
           const gen = await import("./gen.js");
           gen.applyLoraRecipe({
             name: r.title || r.name,
-            loras: (r.loras || []).map((x) => ({
-              name: (x.file_name || x.name).endsWith(".safetensors") || (x.file_name || x.name).endsWith(".pt") ? (x.file_name || x.name) : `${x.file_name || x.name}.safetensors`,
-              strength: x.strength || x.weight || 1,
-              title: x.custom_name || x.file_name || x.name,
-              triggers: x.trigger_words || x.trained_words || []
-            }))
+            loras: (r.loras || []).map((x) => {
+              const rawName = x.file_name || x.name;
+              const canonical = resolveCanonicalLora(rawName);
+              const strength = parseFiniteNum(x.strength) ?? parseFiniteNum(x.weight) ?? resolveLoraStrength(canonical, 1);
+              return {
+                name: canonical?.name || (rawName.endsWith(".safetensors") || rawName.endsWith(".pt") ? rawName : `${rawName}.safetensors`),
+                strength,
+                title: x.custom_name || canonical?.title || rawName,
+                triggers: x.trigger_words || x.trained_words || canonical?.triggers || []
+              };
+            })
           });
           closeModal("#loraPicker");
         },

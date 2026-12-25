@@ -103,6 +103,7 @@ pub async fn call_api(app: &Shared, method: &str, path: &str, query: &Value, bod
 pub fn family_defaults(fam: &str, model: &str, anima_neg: &str) -> Map<String, Value> {
     let turbo = model.to_lowercase().contains("turbo");
     let (steps, cfg, sampler, scheduler, neg) = match fam {
+        MOSS if turbo => (10, 1.0, "euler", "simple", String::new()),
         MOSS => (25, 3.0, "euler", "sgm_uniform", MOSS_NEG.to_string()),
         // Krea 2 Turbo 照 ComfyUI 內建範本（CFG 1 負面詞不會用到）；Raw 沒有官方建議值
         KREA2 => (if turbo { 8 } else { 30 }, if turbo { 1.0 } else { 4.0 }, "euler", "simple", String::new()),
@@ -540,6 +541,10 @@ mod tests {
         assert!(b.get("turbo_lora").is_none() && tx(&b["negative"]).contains("gpt-image"));
         let same = switch_base(base.as_object().unwrap(), "anima-base.safetensors", ANIMA, "anima neg");
         assert_eq!((same["steps"].clone(), same["sampler"].clone(), same["loras"].clone(), same["negative"].clone()), (json!(30), json!("er_sde"), json!([{"name": "x"}]), json!("anima neg")));
+        let mt = family_defaults(MOSS, "moss_base_turbo_v1.1_int8_convrot.safetensors", "neg");
+        assert_eq!((mt["steps"].clone(), mt["cfg"].clone(), mt["sampler"].clone(), mt["scheduler"].clone(), mt["negative"].clone()), (json!(10), json!(1.0), json!("euler"), json!("simple"), json!("")));
+        let mb = family_defaults(MOSS, "OneObsession_BASE_v2-INT8.safetensors", "neg");
+        assert_eq!((mb["steps"].clone(), mb["cfg"].clone(), mb["sampler"].clone(), mb["scheduler"].clone()), (json!(25), json!(3.0), json!("euler"), json!("sgm_uniform")));
     }
 
     #[test]

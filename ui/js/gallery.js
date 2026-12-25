@@ -3,6 +3,7 @@ import { $, $$, el, api, toast, debounce, openModal, closeModal, modeName, store
 import { app } from "./state.js";
 
 let items = [], total = 0, loaded = false, reqSeq = 0;
+let dirty = false, syncTimer = null, facetTimer = null, lastFocusSync = 0;
 let page = 1;                     // 目前第幾頁（從 1 開始）；每頁幾張看 #galPer
 let view = "all";                 // all／trash
 let archive = "newest";           // newest／anima／krea2／moss／upscaled
@@ -185,6 +186,18 @@ export function init() {
   restoreFilters();
   syncScopeUI();
   initCompare();
+
+  // 視窗切回前景時若正停在圖庫頁，靜默差量同步一次（節流 1.5 秒）
+  const onWake = () => {
+    if (document.hidden || !loaded || app.page !== "gallery") return;
+    const now = Date.now();
+    if (now - lastFocusSync < 1500) return;
+    lastFocusSync = now;
+    syncCurrentPage();
+    scheduleFacets(300);
+  };
+  document.addEventListener("visibilitychange", onWake);
+  window.addEventListener("focus", onWake);
 }
 
 // ---------------------------------------------------------------- 篩選
@@ -261,6 +274,37 @@ async function autoPruneMissing() {
   }
 }
 
+export function gallerySnapshotKey(totalCount, list) {
+  return `${totalCount}|${(list || []).map((x) => `${x.id}:${x.fav ? 1 : 0}:${x.missing ? 1 : 0}:${x.trashed || 0}:${x.filename || ""}`).join(",")}`;
+}
+
+function scheduleFacets(delay = 350) {
+  clearTimeout(facetTimer);
+  facetTimer = setTimeout(() => { facetTimer = null; loadFacets(); }, delay);
+}
+
+function syncCurrentPage() {
+  if (!loaded) return;
+  dirty = false;
+  return loadPage(page, true, { silent: true });
+}
+
+function scheduleSync(delay = 250) {
+  if (!loaded) return;
+  if (app.page !== "gallery") {
+    dirty = true;
+    return;
+  }
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    if (!loaded) return;
+    if (app.page !== "gallery") { dirty = true; return; }
+    syncCurrentPage();
+    scheduleFacets(350);
+  }, delay);
+}
+
 export async function show() {
   if (!loaded) {
     const pruned = await autoPruneMissing();
@@ -270,32 +314,57 @@ export async function show() {
     loadFacets();
     const pruned = await autoPruneMissing();
     if (pruned > 0) {
-      await reload();
+      dirty = false;
+      await loadPage(page, true, { silent: true });
       toast(`已自動清理 ${pruned} 筆遺失的圖片紀錄`, "ok");
+    } else {
+      dirty = false;
+      await syncCurrentPage();
     }
   }
 }
-export function invalidate() { loaded = false; clearSel(); }  // 恢復原廠、救回之後：下次打開圖庫重新載入
+export function invalidate() { loaded = false; dirty = false; clearSel(); }  // 恢復原廠、救回之後：下次打開圖庫重新載入
+
+export function onGalleryChange() {
+  scheduleSync(250);
+}
+
+export function onReconnect() {
+  if (!loaded) return;
+  scheduleSync(200);
+}
 
 export function onNewImage(rec) {
-  if (!loaded || view === "trash" || favOnly || F("galQ").value || activeFilters() || !matchesArchive(rec, archive)) return;
-  const [from, to] = dateRange();
-  const ts = typeof rec?.created === "number" ? rec.created : Date.now() / 1000;
-  if ((from != null && ts < from) || (to != null && ts >= to)) return;
-  total++;
-  // 新圖在第 1 頁最前面：在第 1 頁就直接插進去，擠出這頁最後一張；在別頁只更新張數
-  if (page === 1) {
-    // 換一個新陣列（燈箱可能正拿著舊的那個在翻）
-    items = [rec, ...items];
-    F("galGrid").querySelector(".empty-state")?.remove();
-    F("galGrid").prepend(tile(rec));
-    if (items.length > per()) { $(`#galGrid [data-id="${items.at(-1).id}"]`)?.remove(); items = items.slice(0, -1); }
+  if (!rec || !loaded) return;
+  if (view !== "trash" && !matchesArchive(rec, archive)) return;
+  const sort = F("galSort")?.value || "new";
+  const fast = view !== "trash" && !favOnly && !F("galQ").value && !activeFilters() && sort === "new";
+  if (fast) {
+    const [from, to] = dateRange();
+    const ts = typeof rec?.created === "number" ? rec.created : Date.now() / 1000;
+    if ((from != null && ts < from) || (to != null && ts >= to)) return;
+    if (page === 1) {
+      if (items.some((x) => x.id === rec.id)) return;
+      total++;
+      // 換一個新陣列（燈箱可能正拿著舊的那個在翻）
+      items = [rec, ...items];
+      known.set(rec.id, rec);
+      F("galGrid").querySelector(".empty-state")?.remove();
+      F("galGrid").prepend(tile(rec));
+      if (items.length > per()) { $(`#galGrid [data-id="${items.at(-1).id}"]`)?.remove(); items = items.slice(0, -1); }
+      renderPager();
+      if (app.page === "gallery") scheduleFacets(400);
+      else dirty = true;
+      return;
+    }
   }
-  renderPager();
+  // 有篩選／搜尋／收藏／回收區／其他排序或不在第 1 頁：改走靜默同步，不再靜默丟棄新圖
+  scheduleSync(350);
 }
 
 async function reload() {
   loaded = true;
+  dirty = false;
   clearSel();  // 篩選換了，看不到的圖不能還留在選取裡（不然按 Delete 會刪到看不見的）
   F("galTrashBar").hidden = view !== "trash";
   F("selNormal").hidden = view === "trash";
@@ -308,33 +377,48 @@ async function reload() {
 /** 換到第 p 頁（超出範圍的自動拉回第 1 頁／最後一頁） */
 export function goPage(p) { return loadPage(Math.min(Math.max(1, p), pages())); }
 
-// keep：原地重新整理這一頁（刪掉幾張之後補滿），捲動位置不動
-async function loadPage(p, keep = false) {
+// keep：原地重新整理這一頁（刪掉幾張之後補滿），捲動位置不動；silent：差量比對無變化時零 DOM 重建不閃爍
+async function loadPage(p, keep = false, { silent = false } = {}) {
   const my = ++reqSeq;
   const grid = F("galGrid");
-  if (!keep) {
+  if (!keep && !silent) {
     grid.innerHTML = "";
     grid.append(el("div", { class: "empty-state", id: "galLoading" }, el("span", { class: "spinner" }), "載入中…"));
   }
   try {
     const r = await api("/api/gallery?" + query((p - 1) * per(), per()));
     if (my !== reqSeq) return;  // 篩選或頁數又改了，舊的結果不要
-    total = r.total;
     // 刪掉一些之後這頁不存在了：改看最後一頁
-    if (p > 1 && !r.items.length) return loadPage(pages(), keep);
+    if (p > 1 && !r.items.length) {
+      total = r.total;
+      return loadPage(pages(), keep, { silent });
+    }
+    const prevKey = gallerySnapshotKey(total, items);
+    const nextKey = gallerySnapshotKey(r.total, r.items);
+    if (silent && p === page && prevKey === nextKey) {
+      r.items.forEach((rec) => known.set(rec.id, rec));
+      renderPager();
+      return;
+    }
+    total = r.total;
     page = p;
     items = r.items;
     items.forEach((rec) => known.set(rec.id, rec));
+    if (lb.gal && F("lightbox") && !F("lightbox").hidden) {
+      const curId = lb.list[lb.i]?.id;
+      const j = items.findIndex((x) => x.id === curId);
+      if (j >= 0) { lb.list = items; lb.i = j; }
+    }
     const frag = document.createDocumentFragment();
     // --i：進場動畫一張張排上來的順序（最多錯開 24 張，後面的一起出現）
-    items.forEach((rec, i) => { const t = tile(rec); if (!keep) t.style.setProperty("--i", Math.min(i, 24)); frag.append(t); });
+    items.forEach((rec, i) => { const t = tile(rec); if (!keep && !silent) t.style.setProperty("--i", Math.min(i, 24)); frag.append(t); });
     grid.replaceChildren(frag);
     if (!total) grid.append(emptyState());
-    if (!keep) grid.closest(".lib-scroll").scrollTop = 0;
+    if (!keep && !silent) grid.closest(".lib-scroll").scrollTop = 0;
     renderPager();
     renderSel();
   } catch (e) {
-    if (my !== reqSeq) return;
+    if (my !== reqSeq || silent) return;
     grid.replaceChildren(el("div", { class: "empty-state err" }, "圖庫載入失敗：" + e.message, el("button", { class: "btn sm", onclick: () => loadPage(p) }, "重試")));
   }
 }

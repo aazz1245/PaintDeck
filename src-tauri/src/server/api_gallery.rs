@@ -202,6 +202,79 @@ pub async fn image_info(State(app): State<Shared>, UrlPath(id): UrlPath<i64>) ->
     }
 }
 
+pub fn notify_gallery(app: &Shared, op: &str) {
+    app.hub.send(json!({"type": "gallery", "op": op}));
+}
+
+/// 計算 output 及非底線子目錄的輕量指紋（相對路徑、修改時間奈秒、項目數），供背景增量巡檢快速跳過無異動掃描
+pub fn output_dir_stamp(output: &Path) -> Vec<(String, u128, usize)> {
+    if !output.exists() {
+        return vec![];
+    }
+    let mut out = vec![];
+    let mut stack = vec![(output.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mtime = std::fs::metadata(&dir)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let rel = dir
+            .strip_prefix(output)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let mut count = 0usize;
+        for e in rd.flatten() {
+            count += 1;
+            let name = e.file_name().to_string_lossy().to_string();
+            let path = e.path();
+            if depth < 6 && !name.starts_with('_') && path.is_dir() {
+                stack.push((path, depth + 1));
+            }
+        }
+        out.push((rel, mtime, count));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+pub fn prune_missing_now(db: &crate::db::Db, paths: &Paths) -> Result<usize, super::ApiError> {
+    if !paths.output.exists() {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for r in db.q(
+        "SELECT id, filename, subfolder, deleted FROM images WHERE deleted IN (0, 1)",
+        [],
+    )? {
+        if !file_of(paths, &r).exists() {
+            db.run("UPDATE images SET deleted=2 WHERE id=?", [id_of(&r)])?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// 增量同步一次 output 資料夾（匯入新 PNG＋清理硬碟上已移除的紀錄）；有變動時廣播 gallery sync 事件
+pub async fn sync_output_once(app: &Shared) -> (usize, usize) {
+    let a = app.clone();
+    let (added, pruned) = blocking(move || {
+        let added = crate::imgmeta::import_existing(&a.db, &a.paths.output);
+        let pruned = prune_missing_now(&a.db, &a.paths).unwrap_or(0);
+        (added, pruned)
+    })
+    .await;
+    if added > 0 || pruned > 0 {
+        app.hub
+            .send(json!({"type": "gallery", "op": "sync", "added": added, "pruned": pruned}));
+    }
+    (added, pruned)
+}
+
 pub async fn image_update(
     State(app): State<Shared>,
     UrlPath(id): UrlPath<i64>,
@@ -212,6 +285,7 @@ pub async fn image_update(
             "UPDATE images SET fav=? WHERE id=?",
             rusqlite::params![crate::py::truthy(Some(f)) as i64, id],
         )?;
+        notify_gallery(&app, "fav");
     }
     ok(json!({"ok": true}))
 }
@@ -321,6 +395,7 @@ pub async fn image_delete(State(app): State<Shared>, UrlPath(id): UrlPath<i64>) 
     let r = app.db.image(id)?.ok_or_else(|| not_found("找不到"))?;
     let a = app.clone();
     blocking(move || trash_one(&a, &r)).await?;
+    notify_gallery(&app, "trash");
     ok(json!({"ok": true}))
 }
 
@@ -383,6 +458,8 @@ pub async fn images_batch(State(app): State<Shared>, Body(body): Body) -> ApiRes
         if let Some(m) = fail_msg {
             return Err(bad(m));
         }
+    } else {
+        notify_gallery(&app, &act);
     }
     ok(json!({"ok": true, "count": n, "failed": failed, "error": fail_msg}))
 }
@@ -410,29 +487,19 @@ pub async fn trash_empty(State(app): State<Shared>) -> ApiResult {
     let recs = app.db.q("SELECT * FROM images WHERE deleted=1", [])?;
     let a = app.clone();
     let n = blocking(move || purge(&a, &recs)).await?;
+    if n > 0 {
+        notify_gallery(&app, "purge");
+    }
     ok(json!({"ok": true, "count": n}))
 }
 
 /// 圖庫裡檔案已經不在硬碟上的紀錄：從圖庫隱藏（deleted=2），不動任何檔案
 pub async fn prune_missing(State(app): State<Shared>) -> ApiResult {
     let a = app.clone();
-    let n = blocking(move || -> Result<usize, super::ApiError> {
-        if !a.paths.output.exists() {
-            return Ok(0);
-        }
-        let mut n = 0;
-        for r in a.db.q(
-            "SELECT id, filename, subfolder, deleted FROM images WHERE deleted IN (0, 1)",
-            [],
-        )? {
-            if !file_of(&a.paths, &r).exists() {
-                a.db.run("UPDATE images SET deleted=2 WHERE id=?", [id_of(&r)])?;
-                n += 1;
-            }
-        }
-        Ok(n)
-    })
-    .await?;
+    let n = blocking(move || prune_missing_now(&a.db, &a.paths)).await?;
+    if n > 0 {
+        notify_gallery(&app, "prune");
+    }
     ok(json!({"count": n}))
 }
 
@@ -463,6 +530,7 @@ pub async fn repair_missing(State(app): State<Shared>) -> ApiResult {
     }
     if repaired > 0 {
         eprintln!("圖庫修復：從 ComfyUI 要回 {repaired} 張（原本有 {missing} 張找不到，共 {total} 筆紀錄）");
+        notify_gallery(&app, "repair");
     }
     ok(json!({"ok": true, "total": total, "missing": missing, "still": missing - repaired,
               "repaired": repaired, "error": if repaired == 0 { first_err } else { None }}))
@@ -818,7 +886,32 @@ pub async fn tagger(State(app): State<Shared>, Body(body): Body) -> ApiResult {
 
 #[cfg(test)]
 mod tests {
-    use super::thumb_size;
+    use super::{output_dir_stamp, prune_missing_now, thumb_size};
+    use crate::db::Db;
+    use crate::paths::Paths;
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(1);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("paintdeck_gal_{tag}_{}_{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            TestDir(p)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn thumb_size_like_pil() {
@@ -832,5 +925,50 @@ mod tests {
         assert_eq!(thumb_size(513, 10000, 512), (26, 512));
         assert_eq!(thumb_size(10000, 513, 512), (512, 26));
         assert_eq!(thumb_size(1086, 1448, 512), (384, 512));
+    }
+
+    #[test]
+    fn output_dir_stamp_detects_add_remove_and_ignores_underscore_dirs() {
+        let tmp = TestDir::new("stamp");
+        let out = tmp.path().join("output");
+        let sub = out.join("AnimaWeb");
+        let trash = sub.join("_trash");
+        std::fs::create_dir_all(&trash).unwrap();
+
+        let s0 = output_dir_stamp(&out);
+        assert!(s0.iter().all(|(rel, _, _)| !rel.contains("_trash")));
+
+        std::fs::write(sub.join("a.png"), b"png").unwrap();
+        let s1 = output_dir_stamp(&out);
+        assert_ne!(s0, s1);
+
+        std::fs::remove_file(sub.join("a.png")).unwrap();
+        let s2 = output_dir_stamp(&out);
+        assert_ne!(s1, s2);
+    }
+
+    #[test]
+    fn prune_missing_now_marks_only_deleted_files() {
+        let tmp = TestDir::new("prune");
+        let data = tmp.path().join("data");
+        let comfy = tmp.path().join("ComfyUI");
+        std::fs::create_dir_all(comfy.join("output").join("AnimaWeb")).unwrap();
+        let paths = Paths::new(&data, &tmp.path().join("ui"), Some(comfy));
+        std::fs::create_dir_all(paths.db.parent().unwrap()).unwrap();
+        let db = Db::open(&paths.db).unwrap();
+
+        let keep_file = paths.output.join("AnimaWeb").join("keep.png");
+        std::fs::write(&keep_file, b"ok").unwrap();
+        let keep_id = db
+            .add_image("keep.png", "AnimaWeb", "output", &json!({}), &json!({}), None)
+            .unwrap();
+        let gone_id = db
+            .add_image("gone.png", "AnimaWeb", "output", &json!({}), &json!({}), None)
+            .unwrap();
+
+        let pruned = prune_missing_now(&db, &paths).unwrap();
+        assert_eq!(pruned, 1);
+        assert_eq!(db.image(keep_id).unwrap().unwrap()["deleted"], 0);
+        assert_eq!(db.image(gone_id).unwrap().unwrap()["deleted"], 2);
     }
 }
