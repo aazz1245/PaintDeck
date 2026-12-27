@@ -166,8 +166,10 @@ const BUILTIN_FAMS = ["anima", "qwen21", "moss", "krea2", "sdxl"];
 const fam = (name = F("model").value) => S.mode === "krea2_hybrid" ? "krea2" : (name || "").startsWith("wf:") ? "custom" : app.state?.models?.unet_family?.[name] || "anima";
 // 選到的工作流組（/api/state 的 models.image_workflows 其中一筆：{id, name, modes, family, options}）；不是工作流或找不到就是 null
 const wfSet = (name = F("model").value) => ((name || "").startsWith("wf:") ? (app.state?.models?.image_workflows || []).find((w) => w.id === name) || null : null);
-// 畫師版 MOSS（MOSS-T.A.R.D）：內建模型檔名或匯入工作流名稱含 mosstard 時，以畫師填寫框取代片段庫
+// 畫師版 MOSS（MOSS-T.A.R.D）：內建模型檔名或匯入工作流名稱含 mosstard 時走原生內建 Engram
 const isMossTard = (name = F("model")?.value) => /mosstard/i.test(String(name || "")) || /mosstard/i.test(String(wfSet(name)?.name || ""));
+// 所有 MOSS 家族模型（含原生 MOSS-TARD、OneObsession、MOSS Turbo 與 MOSS 家族匯入工作流）：均以畫師填寫框取代片段庫
+const isMossModel = (name = F("model")?.value) => fam(name) === "moss" || (fam(name) === "custom" && wfSet(name)?.family === "moss") || isMossTard(name);
 // 工作流組的模型家族（看檔頭；認不出來＝null：LoRA 就都不篩）
 const wfFam = () => { const f = wfSet()?.family; return f && f !== "other" ? f : null; };
 const famLabel = (f) => app.state?.models?.family_names?.[f] || f;
@@ -929,6 +931,14 @@ function modelDefaults() {
       pick("sampler", "euler");
       pick("scheduler", "sgm_uniform");
     }
+    // 切換原生 MossTard ↔ 其他 MOSS 模型時，若強度仍是預設推薦值（1.0 / 1.5）則自動切換對應推薦強度
+    if (F("mossTardStr")) {
+      const curStr = parseFloat(F("mossTardStr").value);
+      const wantStr = isMossTard() ? 1.0 : 1.5;
+      if (!Number.isFinite(curStr) || Math.abs(curStr - 1.0) < 1e-4 || Math.abs(curStr - 1.5) < 1e-4) {
+        F("mossTardStr").value = String(wantStr);
+      }
+    }
   }
   else if (fam() === "qwen21") { F("steps").value = isOfficialTurbo() ? 8 : isTurboModel() ? 6 : 25; F("cfg").value = isOfficialTurbo() || isTurboModel() ? 1 : 3; }
   // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設極光舊夢 LoRA
@@ -1117,9 +1127,22 @@ function layAspect() {
 
 // LLLite 只有 Anima 有：Qwen 2.1、MOSS-Image 的構圖控制、LLLite 重繪都不適用
 function familyUI() {
-  const q = fam() === "qwen21", noLllite = fam() !== "anima", isKrea2 = fam() === "krea2", mt = isMossTard();
-  if (F("genAssets")) F("genAssets").hidden = mt;
-  if (F("mossTardArtistBox")) F("mossTardArtistBox").hidden = !mt;
+  const q = fam() === "qwen21", noLllite = fam() !== "anima", isKrea2 = fam() === "krea2";
+  const showArtistBox = isMossModel(), mt = isMossTard();
+  if (F("genAssets")) F("genAssets").hidden = showArtistBox;
+  if (F("mossTardArtistBox")) F("mossTardArtistBox").hidden = !showArtistBox;
+  if (showArtistBox) {
+    if (F("mossTardTitle")) F("mossTardTitle").textContent = mt ? "畫師（MOSS-T.A.R.D 內建）" : "畫師（MOSS 外掛 Engram）";
+    if (F("mossTardHint")) {
+      if (mt) {
+        F("mossTardHint").textContent = "支援 by 畫師、@畫師、裸名與冒號權重 (by wlop:0.8)；本模型預設強度 1.0，與版面框 JSON 零衝突。";
+      } else if (app.state?.models && !app.state.models.mosstard_engram_table) {
+        F("mossTardHint").textContent = "尚未偵測到本機 MossTard 畫師表；留空可照常使用原生 MOSS，若需外掛畫師請放入 MossTard 模型或 engrams_only 檔案。";
+      } else {
+        F("mossTardHint").textContent = "已自動復用本機 5,002 畫師表（外掛建議強度 1.5）；留空則維持原生 MOSS 不掛載，與版面框 JSON 零衝突。";
+      }
+    }
+  }
   if (F("secPromptPrefix")) F("secPromptPrefix").hidden = isKrea2;
   if (F("negDetails")) F("negDetails").hidden = isKrea2;
   if (isKrea2 && activePromptId === "promptPrefix") setActivePrompt("prompt");
@@ -2117,13 +2140,16 @@ export function collectParams() {
     };
   }
   if (fam() === "moss" && F("mossTe").value === "4b") p.moss_te = "4b";
-  if (isMossTard()) {
+  if (isMossModel()) {
     const artists = (F("mossTardArtists")?.value || "").trim();
     const mix_mode = F("mossTardMix")?.value === "blend" ? "blend" : "concat";
-    const strVal = parseFloat(F("mossTardStr")?.value ?? "1.0");
-    const strength = Number.isFinite(strVal) ? Math.min(2.5, Math.max(0, strVal)) : 1.0;
-    p.mosstard = { artists, mix_mode, strength };
-    // 匯入的自訂工作流（wf:）若名稱含 mosstard 且填了畫師，將畫師串自動併到正向提示詞最前
+    const defStr = isMossTard() ? 1.0 : 1.5;
+    const strVal = parseFloat(F("mossTardStr")?.value ?? String(defStr));
+    const strength = Number.isFinite(strVal) ? Math.min(2.5, Math.max(0, strVal)) : defStr;
+    if (isMossTard() || artists) {
+      p.mosstard = { artists, mix_mode, strength };
+    }
+    // 匯入的自訂工作流（wf:）若屬於 MOSS 家族且填了畫師，將畫師串自動併到正向提示詞最前
     if (fam() === "custom" && artists && !p.prompt.startsWith(artists)) {
       p.prompt = p.prompt ? `${artists},\n${p.prompt}` : artists;
     }

@@ -10,6 +10,88 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::path::Path;
+
+/// 掃描單一模型目錄下符合條件的 .safetensors 相對路徑（最多 2 層，格式與 ComfyUI folder_paths 一致）
+fn scan_safetensors_rel(root: &Path, sub: &Path, depth: u8, pred: &dyn Fn(&str) -> bool) -> Option<String> {
+    let cur = if sub.as_os_str().is_empty() { root.to_path_buf() } else { root.join(sub) };
+    let mut entries: Vec<_> = std::fs::read_dir(&cur).ok()?.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in &entries {
+        let p = e.path();
+        if p.is_file() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let low = name.to_lowercase();
+            if low.ends_with(".safetensors") && pred(&low) {
+                let rel = if sub.as_os_str().is_empty() {
+                    name
+                } else {
+                    sub.join(&name).to_string_lossy().into_owned()
+                };
+                return Some(rel);
+            }
+        }
+    }
+    if depth > 0 {
+        for e in &entries {
+            let p = e.path();
+            if p.is_dir() {
+                let next_sub = if sub.as_os_str().is_empty() {
+                    std::path::PathBuf::from(e.file_name())
+                } else {
+                    sub.join(e.file_name())
+                };
+                if let Some(hit) = scan_safetensors_rel(root, &next_sub, depth - 1, pred) {
+                    return Some(hit);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 尋找本機可用於外掛到其他 MOSS 模型的 MOSS-T.A.R.D 畫師表（回傳 ComfyUI-MossTard 的 external_table 選項格式）
+/// 優先順序：獨立 engrams_only 表（embeddings / engrams / artist_embeddings）→ diffusion_models 內的 MossTard 權重
+fn find_mosstard_engram_table(paths: &crate::paths::Paths) -> Option<String> {
+    let models = paths.comfy_root.join("models");
+    for fk in ["embeddings", "engrams", "artist_embeddings"] {
+        let dir = models.join(fk);
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Some(rel) = scan_safetensors_rel(&dir, Path::new(""), 2, &|low| low.contains("mosstard") || low.contains("engram")) {
+            return Some(if fk == "embeddings" { rel } else { format!("{fk}/{rel}") });
+        }
+    }
+    for root in paths.unet_roots() {
+        if !root.is_dir() {
+            continue;
+        }
+        if let Some(rel) = scan_safetensors_rel(&root, Path::new(""), 2, &|low| low.contains("mosstard")) {
+            return Some(format!("diffusion_models/{rel}"));
+        }
+    }
+    None
+}
+
+/// 從 ComfyUI MossTardPromptEncode.external_table 實際下拉選項中挑出最佳外掛畫師表
+fn pick_live_mosstard_table(opts: &[Value]) -> Option<String> {
+    let items: Vec<&str> = opts
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| !s.is_empty() && !s.starts_with('('))
+        .collect();
+    if let Some(s) = items.iter().find(|s| {
+        let l = s.to_lowercase();
+        l.contains("engram") && !l.starts_with("diffusion_models/")
+    }) {
+        return Some((*s).to_string());
+    }
+    if let Some(s) = items.iter().find(|s| s.to_lowercase().contains("mosstard")) {
+        return Some((*s).to_string());
+    }
+    items.first().map(|s| (*s).to_string())
+}
 
 // ---------------------------------------------------------------- 狀態
 pub async fn state(State(app): State<Shared>) -> ApiResult {
@@ -42,6 +124,7 @@ pub async fn state(State(app): State<Shared>) -> ApiResult {
             ("control_remap", "AnimaLLLiteRemapApply", "lllite_name"),
             ("control_depth", "LoadDA3Model", "model_name"),
             ("control_depth_anything", "DepthAnythingPreprocessor", "ckpt_name"),
+            ("mosstard_tables", "MossTardPromptEncode", "external_table"),
         ];
         for (k, node, field) in optional {
             if let Ok(v) = c.options(node, field).await {
@@ -160,6 +243,11 @@ pub async fn state(State(app): State<Shared>) -> ApiResult {
         .filter(|n| unet_family.get(n.as_str()).and_then(Value::as_str) == Some(families::SDXL))
         .filter_map(|n| families::sublabel_of(&unet_roots, n).map(|s| (n.clone(), json!(s))))
         .collect();
+    let live_mt = models
+        .remove("mosstard_tables")
+        .and_then(|v| v.as_array().and_then(|a| pick_live_mosstard_table(a)));
+    let mt_table = live_mt.or_else(|| find_mosstard_engram_table(p));
+    models.insert("mosstard_engram_table".into(), json!(mt_table));
     models.insert("unet_sub".into(), Value::Object(unet_sub));
     models.insert("unet_family".into(), Value::Object(unet_family));
     models.insert(
@@ -615,6 +703,29 @@ fn prepare(app: &Shared, mut p: Map<String, Value>) -> Result<Prepared, super::A
     }
     let notes = if flow.is_none() && !video { ignored_notes(&p, &fam, &mode) } else { vec![] };
     p.insert("family".into(), json!(fam));
+    // 非 MossTard 的普通 MOSS 模型若填寫了畫師，自動補上本機 MOSS-T.A.R.D 畫師表（external_table）供外掛 Engram 使用
+    if flow.is_none() && !video && fam == families::MOSS && !graphs::is_mosstard_model(&model) {
+        let has_artists = p
+            .get("mosstard")
+            .and_then(|v| v.get("artists"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if has_artists {
+            let has_ext = p
+                .get("mosstard")
+                .and_then(|v| v.get("external_table"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty() && !s.starts_with('('));
+            if !has_ext {
+                let tbl = find_mosstard_engram_table(paths).ok_or_else(|| {
+                    bad("本機找不到 MOSS-T.A.R.D 畫師表（請將 MossTard 模型放入 models\\diffusion_models，或將 MossTard_v1_engrams_only_bf16.safetensors 放入 models\\embeddings；若不使用畫師外掛請清空畫師框）")
+                })?;
+                if let Some(Value::Object(mt)) = p.get_mut("mosstard") {
+                    mt.insert("external_table".into(), json!(tbl));
+                }
+            }
+        }
+    }
     // 一鍵脫衣：改圖指令和精修 tag 是外部內容補丁（feature_strip），這裡照 target／keep 算好塞進 params，
     // graph 本身不含露骨文字；沒裝補丁就擋下。
     if mode == "strip" {
