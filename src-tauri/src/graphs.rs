@@ -390,6 +390,19 @@ pub fn turbo_sigmas(w: i64, h: i64, denoise: f64) -> String {
 // ---------------------------------------------------------------- 節點圖
 pub type Ref = Value; // ["節點編號", 輸出序號]
 
+#[derive(Clone)]
+struct MossTardCtx {
+    raw_clip: Ref,
+    table: Ref,
+    artists: String,
+    mix_mode: String,
+    strength: f64,
+}
+
+fn is_mosstard_model(name: &str) -> bool {
+    name.to_lowercase().contains("mosstard")
+}
+
 pub struct Graph {
     pub family: String,
     pub nodes: Map<String, Value>,
@@ -398,6 +411,8 @@ pub struct Graph {
     vae: Option<Ref>,
     /// MOSS 用 4B 文字編碼器（params.moss_te＝"4b"）
     moss_4b: bool,
+    /// MOSS-T.A.R.D 專屬畫師 Engram 上下文（由 model_chain 設好）
+    mosstard: Option<MossTardCtx>,
 }
 
 impl Graph {
@@ -409,6 +424,7 @@ impl Graph {
             clip: None,
             vae: None,
             moss_4b: false,
+            mosstard: None,
         }
     }
     fn q(&self) -> bool {
@@ -419,6 +435,7 @@ impl Graph {
         self.family = fam.into();
         self.clip = None;
         self.vae = None;
+        self.mosstard = None;
     }
     fn moss(&self) -> bool {
         self.family == "moss"
@@ -434,6 +451,9 @@ impl Graph {
     fn neg_text(&mut self, pos: &Ref, negative: &str, cfg: f64) -> Ref {
         if (self.krea2() || self.moss()) && cfg <= 1.0 {
             return self.add("ConditioningZeroOut", json!({"conditioning": pos}));
+        }
+        if let Some(mt) = self.mosstard.clone() {
+            return self.add("CLIPTextEncode", json!({"text": negative, "clip": mt.raw_clip}));
         }
         self.text(negative)
     }
@@ -495,6 +515,30 @@ impl Graph {
         self.vae.clone().unwrap()
     }
     fn text(&mut self, t: &str) -> Ref {
+        if let Some(mt) = self.mosstard.clone() {
+            if !mt.artists.is_empty() {
+                return self.add(
+                    "MossTardPromptEncode",
+                    json!({
+                        "clip": mt.raw_clip,
+                        "text": t,
+                        "artists": mt.artists,
+                        "engram_strength": mt.strength,
+                        "mix_mode": mt.mix_mode,
+                        "match_by_prefix": true,
+                        "match_at_prefix": true,
+                        "match_normal_bare": true,
+                        "strip_triggers": true,
+                        "fuzzy_threshold": 0.74,
+                        "mosstard_table": mt.table,
+                        "external_table": "(embedded from loader)",
+                        "enable_prompt_weights": false,
+                        "bias_mapping": "linear",
+                        "length_comp": 0.45,
+                    }),
+                );
+            }
+        }
         let clip = self.clip();
         self.add("CLIPTextEncode", json!({"text": t, "clip": clip}))
     }
@@ -585,10 +629,53 @@ fn model_chain(g: &mut Graph, p: &Value, lll: Vec<Lllite>) -> Ref {
     if g.sdxl() {
         return sdxl_chain(g, p);
     }
-    let mut m = g.add(
-        "UNETLoader",
-        json!({"unet_name": p.get("model"), "weight_dtype": "default"}),
-    );
+    let mut m = if g.moss() && is_mosstard_model(&model_name) {
+        let raw_clip = g.clip();
+        let mt = p.get("mosstard").filter(|v| v.is_object());
+        let artists = mt
+            .and_then(|v| v.get("artists"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let mix_mode = match mt.and_then(|v| v.get("mix_mode")).and_then(Value::as_str) {
+            Some("blend") => "blend".to_string(),
+            _ => "concat".to_string(),
+        };
+        let strength = mt
+            .map(|v| f(v.get("strength"), 1.0))
+            .unwrap_or(1.0)
+            .clamp(0.0, 2.5);
+        let loader = g.add(
+            "MossTardLoader",
+            json!({
+                "unet_name": p.get("model"),
+                "weight_dtype": "default",
+                "engram_strength": strength,
+                "mix_mode": mix_mode,
+                "match_by_prefix": true,
+                "match_at_prefix": true,
+                "match_normal_bare": true,
+                "strip_triggers": true,
+                "fuzzy_threshold": 0.74,
+                "clip": raw_clip,
+            }),
+        );
+        g.clip = Some(Graph::slot(&loader, 1));
+        g.mosstard = Some(MossTardCtx {
+            raw_clip,
+            table: Graph::slot(&loader, 2),
+            artists,
+            mix_mode,
+            strength,
+        });
+        loader
+    } else {
+        g.add(
+            "UNETLoader",
+            json!({"unet_name": p.get("model"), "weight_dtype": "default"}),
+        )
+    };
     for l in lll {
         if l.remap {
             let mut kw = json!({
@@ -3088,5 +3175,104 @@ mod tests {
             assert_eq!(d["inputs"]["individual_masks"], true);
         }
         assert_eq!(gs.values().filter(|v| v["class_type"] == "PreviewImage").count(), 2);
+    }
+
+    #[test]
+    fn mosstard_uses_loader_and_prompt_encode() {
+        let dir = Path::new(".");
+        // 1. 帶獨立 mosstard.artists 與 layout：應走 MossTardLoader + MossTardPromptEncode，負向仍走原始 CLIPLoader
+        let (g1, _) = build(
+            &json!({
+                "mode": "txt2img",
+                "family": "moss",
+                "model": "MossTard_v1_int8_convrot.safetensors",
+                "prompt": "1girl, solo, standing on rooftop",
+                "negative": "watermark",
+                "steps": 22,
+                "cfg": 3.2,
+                "width": 864,
+                "height": 1152,
+                "seed": 42,
+                "mosstard": {
+                    "artists": "by chen bin, (by wlop:0.75)",
+                    "mix_mode": "blend",
+                    "strength": 1.1
+                },
+                "layout": [
+                    {"type": "character", "desc": "anime girl", "box": [0.2, 0.1, 0.8, 0.9]}
+                ]
+            }),
+            dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(g1.values().filter(|v| v["class_type"] == "UNETLoader").count(), 0);
+        let loaders: Vec<_> = g1.iter().filter(|(_, v)| v["class_type"] == "MossTardLoader").collect();
+        assert_eq!(loaders.len(), 1);
+        let loader_id = loaders[0].0.clone();
+        assert_eq!(loaders[0].1["inputs"]["unet_name"], "MossTard_v1_int8_convrot.safetensors");
+        assert_eq!(loaders[0].1["inputs"]["mix_mode"], "blend");
+        assert_eq!(loaders[0].1["inputs"]["engram_strength"], 1.1);
+
+        let encs: Vec<_> = g1.values().filter(|v| v["class_type"] == "MossTardPromptEncode").collect();
+        assert_eq!(encs.len(), 1);
+        assert_eq!(encs[0]["inputs"]["artists"], "by chen bin, (by wlop:0.75)");
+        assert_eq!(encs[0]["inputs"]["mix_mode"], "blend");
+        assert_eq!(encs[0]["inputs"]["engram_strength"], 1.1);
+        assert_eq!(encs[0]["inputs"]["mosstard_table"], json!([loader_id, 2]));
+        assert!(encs[0]["inputs"]["text"].as_str().unwrap().contains("\"abs_centralized\""));
+
+        let clips: Vec<_> = g1.iter().filter(|(_, v)| v["class_type"] == "CLIPLoader").collect();
+        assert_eq!(clips.len(), 1);
+        let raw_clip_id = clips[0].0.clone();
+        let neg_encs: Vec<_> = g1.values().filter(|v| v["class_type"] == "CLIPTextEncode").collect();
+        assert_eq!(neg_encs.len(), 1);
+        assert_eq!(neg_encs[0]["inputs"]["text"], "watermark");
+        assert_eq!(neg_encs[0]["inputs"]["clip"], json!([raw_clip_id, 0]));
+
+        // 2. mosstard.artists 為空時：仍走 MossTardLoader，正向用 patched CLIP 接 CLIPTextEncode（支援內聯 by artist）
+        let (g2, _) = build(
+            &json!({
+                "mode": "txt2img",
+                "family": "moss",
+                "model": "MossTard_v1_int8_convrot.safetensors",
+                "prompt": "by wlop, 1girl",
+                "negative": "",
+                "steps": 22,
+                "cfg": 3.2,
+                "width": 864,
+                "height": 1152,
+                "seed": 43,
+                "mosstard": { "artists": "", "mix_mode": "concat", "strength": 1.0 }
+            }),
+            dir,
+            0,
+        )
+        .unwrap();
+        let loader2_id = g2.iter().find(|(_, v)| v["class_type"] == "MossTardLoader").unwrap().0.clone();
+        assert_eq!(g2.values().filter(|v| v["class_type"] == "MossTardPromptEncode").count(), 0);
+        let pos2 = g2.values().find(|v| v["class_type"] == "CLIPTextEncode" && v["inputs"]["text"] == "by wlop, 1girl").unwrap();
+        assert_eq!(pos2["inputs"]["clip"], json!([loader2_id, 1]));
+
+        // 3. 一般 MOSS 模型不受影響，繼續走 UNETLoader
+        let (g3, _) = build(
+            &json!({
+                "mode": "txt2img",
+                "family": "moss",
+                "model": "OneObsession_BASE_v2-INT8.safetensors",
+                "prompt": "1girl",
+                "negative": "",
+                "steps": 25,
+                "cfg": 3.0,
+                "width": 864,
+                "height": 1152,
+                "seed": 44
+            }),
+            dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(g3.values().filter(|v| v["class_type"] == "UNETLoader").count(), 1);
+        assert_eq!(g3.values().filter(|v| v["class_type"] == "MossTardLoader").count(), 0);
     }
 }

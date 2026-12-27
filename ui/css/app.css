@@ -953,6 +953,16 @@ input.flip-in.go { animation: flipit .28s ease-in-out; }
 .as-audio audio { height: 32px; max-width: 260px; }
 /* 資產抽屜（js/assetdrawer.js）：各頁文字框上面一條，可以收起來 */
 .adr { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px; }
+/* 畫師版 MOSS（MOSS-T.A.R.D）專屬畫師填寫框：選到 MossTard 模型時取代片段庫 */
+.mt-artist-box { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px; padding: 8px 10px; border-radius: 6px; background: var(--groove); border: 1px solid var(--edge, rgba(128,128,128,0.22)); }
+.mt-head { gap: 8px; align-items: center; }
+.mt-controls { align-items: center; gap: 6px; }
+.mt-controls input[type="number"] { width: 4.8em; }
+.mt-input-wrap { position: relative; width: 100%; }
+.mt-input-wrap input[type="text"] { width: 100%; box-sizing: border-box; font: 13px/1.4 var(--f-data); }
+.mt-hint { font-size: 11px; line-height: 1.4; }
+.mt-artist-box .ac-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mt-artist-box .ac-cnt { opacity: .7; font: 11px/1 var(--f-data); }
 .ag-input .adr-slot { grid-column: 1 / -1; }
 .adr-head { gap: 8px; }
 .adr-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

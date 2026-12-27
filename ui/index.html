@@ -206,6 +206,26 @@
         </span>
       </div>
       <div id="genAssets" class="adr-slot"></div>
+      <div id="mossTardArtistBox" class="mt-artist-box" hidden>
+        <div class="row between wrap mt-head">
+          <span class="sub inline">畫師（MOSS-T.A.R.D）</span>
+          <span class="row gap mt-controls">
+            <label class="sub inline" for="mossTardMix">混搭</label>
+            <select id="mossTardMix" class="sm" title="concat：保留每位畫師獨立向量碰撞；blend：保範數加權平滑融合">
+              <option value="concat" selected>concat 串聯</option>
+              <option value="blend">blend 融合</option>
+            </select>
+            <label class="sub inline" for="mossTardStr">強度</label>
+            <input id="mossTardStr" class="sm" type="number" min="0" max="2.5" step="0.05" value="1.0" title="MOSS-TARD Engram 強度（本模型預設 1.0）">
+            <button class="icon sm" id="mossTardClear" type="button" title="清空畫師" aria-label="清空畫師">✕</button>
+          </span>
+        </div>
+        <div class="ac-wrap mt-input-wrap">
+          <input id="mossTardArtists" type="text" autocomplete="off" spellcheck="false" placeholder="輸入畫師（支援 5,002 畫師補全）：by chen bin, (by wlop:0.75), @mika pikazo" aria-label="MOSS-TARD 畫師填寫框">
+          <div class="ac" id="acMossTardArtists"></div>
+        </div>
+        <div class="muted sm mt-hint">支援 <code>by 畫師</code>、<code>@畫師</code>、裸名與冒號權重 <code>(by wlop:0.8)</code>；自動走獨立畫師槽，與版面框 JSON 零衝突。</div>
+      </div>
       <div id="lkRow" class="row wrap lk-row" hidden></div>
       <div class="scr prompt-scr">
         <!-- 1. 前綴 -->
@@ -1949,7 +1969,7 @@
     <span class="st-ram">記憶體 <span class="a" id="ramText">—</span></span><span class="sep"></span>
     <span class="st-disk"><span class="a" id="diskText">—</span></span><span class="sep"></span>
     <span class="st-pe" id="peText">AI 改寫 待機</span>
-    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
+    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.1</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
   </footer>
 </div>
 

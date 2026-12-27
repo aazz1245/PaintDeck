@@ -20,6 +20,7 @@ import * as play from "./play.js";
 import * as wfpanel from "./wfpanel.js";
 import * as models from "./models.js";
 import * as drawer from "./assetdrawer.js";
+import { attachArtistAutocomplete } from "./mosstard.js";
 import * as lk from "./lockedchips.js";
 import * as booru from "./booru.js";
 
@@ -165,6 +166,8 @@ const BUILTIN_FAMS = ["anima", "qwen21", "moss", "krea2", "sdxl"];
 const fam = (name = F("model").value) => S.mode === "krea2_hybrid" ? "krea2" : (name || "").startsWith("wf:") ? "custom" : app.state?.models?.unet_family?.[name] || "anima";
 // 選到的工作流組（/api/state 的 models.image_workflows 其中一筆：{id, name, modes, family, options}）；不是工作流或找不到就是 null
 const wfSet = (name = F("model").value) => ((name || "").startsWith("wf:") ? (app.state?.models?.image_workflows || []).find((w) => w.id === name) || null : null);
+// 畫師版 MOSS（MOSS-T.A.R.D）：內建模型檔名或匯入工作流名稱含 mosstard 時，以畫師填寫框取代片段庫
+const isMossTard = (name = F("model")?.value) => /mosstard/i.test(String(name || "")) || /mosstard/i.test(String(wfSet(name)?.name || ""));
 // 工作流組的模型家族（看檔頭；認不出來＝null：LoRA 就都不篩）
 const wfFam = () => { const f = wfSet()?.family; return f && f !== "other" ? f : null; };
 const famLabel = (f) => app.state?.models?.family_names?.[f] || f;
@@ -273,6 +276,15 @@ export function init() {
   attachAutocomplete(F("prompt"), F("acPrompt"));
   attachAutocomplete(F("promptSuffix"), F("acPromptSuffix"));
   attachAutocomplete(F("negative"), F("acNeg"));
+  if (typeof attachArtistAutocomplete === "function") attachArtistAutocomplete(F("mossTardArtists"), F("acMossTardArtists"));
+  if (F("mossTardArtists")) F("mossTardArtists").addEventListener("input", debounce(() => save(), 150));
+  if (F("mossTardMix")) F("mossTardMix").addEventListener("change", () => save());
+  if (F("mossTardStr")) F("mossTardStr").addEventListener("input", debounce(() => save(), 150));
+  if (F("mossTardClear")) F("mossTardClear").onclick = () => {
+    if (F("mossTardArtists")) F("mossTardArtists").value = "";
+    save();
+    F("mossTardArtists")?.focus();
+  };
   promptx.init({
     prompt: F("prompt"),
     promptPrefix: F("promptPrefix"),
@@ -906,6 +918,11 @@ function modelDefaults() {
       F("cfg").value = 1;
       pick("sampler", "euler");
       pick("scheduler", "simple");
+    } else if (isMossTard()) {
+      F("steps").value = 22;
+      F("cfg").value = 3.2;
+      pick("sampler", "euler");
+      pick("scheduler", "simple");
     } else {
       F("steps").value = 30;
       F("cfg").value = 5;
@@ -970,6 +987,8 @@ function modelHint() {
     : fam() === "moss"
     ? (mossTurbo
       ? "MOSS-Image-Base Turbo：10 步（快草稿可用 8 步）、CFG 1、euler＋simple（10／8 步且 simple 時自動套用官方 v1.1 ManualSigmas 排程，Shift 5.0、已關閉 SLG，負面提示詞不生效）。請使用 plain euler，可疊加 MOSS-Image-Base 風格／角色 LoRA（不適用 SFT LoRA）。建議尺寸：1024×1024、960×1440、832×1248、1248×832。"
+      : isMossTard()
+      ? "MOSS-T.A.R.D v1.0（內建 5,002 畫師 Engram）：推薦 20～24 步、CFG 3.2、euler＋simple；負面詞可留空。請在上方「畫師」框填入畫師（如 by chen bin, (by wlop:0.75)），可選 concat 串聯或 blend 融合；自動走 ComfyUI-MossTard 節點並與版面框 JSON 相容。"
       : "MOSS-Image：30 步、CFG 5、euler＋sgm_uniform；文字編碼器 qwen3.5_9b_w4a8_gptq（負面提示詞有效）。" +
       "擅長排版和畫字（中英文都行），提示詞用完整句子描述；要畫的字放在引號裡。不支援 Anima 的 LoRA、構圖控制。")
     : fam() === "krea2"
@@ -1098,7 +1117,9 @@ function layAspect() {
 
 // LLLite 只有 Anima 有：Qwen 2.1、MOSS-Image 的構圖控制、LLLite 重繪都不適用
 function familyUI() {
-  const q = fam() === "qwen21", noLllite = fam() !== "anima", isKrea2 = fam() === "krea2";
+  const q = fam() === "qwen21", noLllite = fam() !== "anima", isKrea2 = fam() === "krea2", mt = isMossTard();
+  if (F("genAssets")) F("genAssets").hidden = mt;
+  if (F("mossTardArtistBox")) F("mossTardArtistBox").hidden = !mt;
   if (F("secPromptPrefix")) F("secPromptPrefix").hidden = isKrea2;
   if (F("negDetails")) F("negDetails").hidden = isKrea2;
   if (isKrea2 && activePromptId === "promptPrefix") setActivePrompt("prompt");
@@ -2096,6 +2117,17 @@ export function collectParams() {
     };
   }
   if (fam() === "moss" && F("mossTe").value === "4b") p.moss_te = "4b";
+  if (isMossTard()) {
+    const artists = (F("mossTardArtists")?.value || "").trim();
+    const mix_mode = F("mossTardMix")?.value === "blend" ? "blend" : "concat";
+    const strVal = parseFloat(F("mossTardStr")?.value ?? "1.0");
+    const strength = Number.isFinite(strVal) ? Math.min(2.5, Math.max(0, strVal)) : 1.0;
+    p.mosstard = { artists, mix_mode, strength };
+    // 匯入的自訂工作流（wf:）若名稱含 mosstard 且填了畫師，將畫師串自動併到正向提示詞最前
+    if (fam() === "custom" && artists && !p.prompt.startsWith(artists)) {
+      p.prompt = p.prompt ? `${artists},\n${p.prompt}` : artists;
+    }
+  }
   if (fam() === "custom") {
     // 工作流組：「工作流參數」面板改過的值（鍵是「節點編號.欄位」，後端最後套上）
     const ov = wfpanel.overrides(F("model").value.slice(3), S.mode);
@@ -2111,7 +2143,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
@@ -2199,6 +2231,7 @@ function restore() {
     promptPrefix: MODEL_PROMPTS.anima.promptPrefix,
     prompt: "1girl, solo, ",
     promptSuffix: "",
+    mossTardArtists: "", mossTardMix: "concat", mossTardStr: 1.0,
     negative: MODEL_PROMPTS.anima.negative,
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
     ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
@@ -2264,6 +2297,11 @@ export function applyParams(p, withMode = true) {
   set("promptPrefix", p.promptPrefix || "");
   set("prompt", p.prompt || "");
   set("promptSuffix", p.promptSuffix || "");
+  if (p.mosstard && typeof p.mosstard === "object") {
+    set("mossTardArtists", p.mosstard.artists || "");
+    set("mossTardMix", p.mosstard.mix_mode === "blend" ? "blend" : "concat");
+    if (p.mosstard.strength != null) set("mossTardStr", p.mosstard.strength);
+  }
   set("negative", p.negative); set("steps", p.steps); set("cfg", p.cfg);
   set("sampler", p.sampler); set("scheduler", p.scheduler); set("seed", p.seed);
   if (targetMode === "img2img") {
@@ -2668,16 +2706,21 @@ export async function resolveImageFilePath(rec) {
   if (!rec) return null;
   let filename = rec.filename;
   let subfolder = rec.subfolder;
-  if (!filename) {
+  let isTrashed = rec.deleted === 1 || rec.trashed != null;
+  if (!filename || (rec.id != null && rec.deleted === undefined && rec.trashed === undefined)) {
     try {
       const full = await api(`/api/image/${rec.id}`);
-      filename = full?.filename;
-      subfolder = full?.subfolder;
+      if (!filename) filename = full?.filename;
+      if (subfolder == null) subfolder = full?.subfolder;
+      if (full) isTrashed = full.deleted === 1 || full.trashed != null;
     } catch (_) {}
   }
   if (!filename) return null;
 
   const outputDir = await getComfyOutputDir();
+  if (isTrashed && rec.id != null) {
+    return `${outputDir}\\AnimaWeb\\_trash\\${rec.id}_${filename}`.replace(/\\+/g, "\\");
+  }
   const sub = subfolder ? `${subfolder}\\` : "";
   const fullPath = `${outputDir}\\${sub}${filename}`.replace(/\\+/g, "\\");
   return fullPath;
@@ -2686,30 +2729,20 @@ export async function resolveImageFilePath(rec) {
 export async function openImageFolder(rec) {
   if (!rec) return;
   try {
-    const fullPath = await resolveImageFilePath(rec);
-    if (!fullPath) {
-      toast("無法取得圖片路徑", "err");
-      return;
-    }
-
-    const lastSlash = Math.max(fullPath.lastIndexOf("\\"), fullPath.lastIndexOf("/"));
-    const dir = lastSlash > 0 ? fullPath.substring(0, lastSlash) : fullPath;
-    const outputDir = await getComfyOutputDir().catch(() => "");
-
-    // 軌道 1 (主通道)：PaintDeck 8190 原生檔案總管喚起通道（100% 獨立於 ComfyUI 狀態）
-    // 透過目錄中的錨點設定調用本機 /api/reveal，即使 ComfyUI 暖機中或關閉亦可秒開資料夾
-    const candidates = [
-      `${dir}\\.paintdeck_folder.json`,
-      outputDir ? `${outputDir}\\.paintdeck_folder.json` : null
-    ].filter(Boolean);
-
-    for (const cand of candidates) {
+    // 軌道 1 (主通道)：PaintDeck 原生 /api/image/{id}/reveal（獨立於 ComfyUI，自動區分正常圖庫與回收區 _trash 並精準選中圖檔）
+    if (rec.id != null) {
       try {
-        const r = await api("/api/reveal", { json: { path: cand } }).catch(() => null);
+        const r = await api(`/api/image/${rec.id}/reveal`, { method: "POST" }).catch(() => null);
         if (r && r.ok) {
           return;
         }
       } catch (_) {}
+    }
+
+    const fullPath = await resolveImageFilePath(rec);
+    if (!fullPath) {
+      toast("無法取得圖片路徑", "err");
+      return;
     }
 
     // 軌道 2 (輔助通道)：嘗試呼叫本機端點精確高亮選中該圖檔
