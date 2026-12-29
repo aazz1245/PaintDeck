@@ -321,7 +321,7 @@ export function init() {
 
   // 滑桿數值顯示
   const outs = [["denoise", "denoiseOut"], ["ipGrow", "ipGrowOut"], ["ipBlur", "ipBlurOut"], ["ipPad", "ipPadOut"], ["upDenoise", "upDenoiseOut"],
-    ["upSamDenoise", "upSamDenoiseOut"], ["upNvIntensity", "upNvIntensityOut"], ["upNvOutputMix", "upNvOutputMixOut"], ["upNvLocalTone", "upNvLocalToneOut"], ["upNvLocalStruct", "upNvLocalStructOut"],
+    ["upSamDenoise", "upSamDenoiseOut"], ["upSamHandDenoise", "upSamHandDenoiseOut"], ["upNvIntensity", "upNvIntensityOut"], ["upNvOutputMix", "upNvOutputMixOut"], ["upNvLocalTone", "upNvLocalToneOut"], ["upNvLocalStruct", "upNvLocalStructOut"],
     ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
     ["opFeather", "opFeatherOut"], ["detailDenoise", "detailDenoiseOut"]];
   for (const [i, o] of outs) if (F(i) && F(o)) F(i).addEventListener("input", () => (F(o).textContent = F(i).value));
@@ -355,7 +355,17 @@ export function init() {
   F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
   F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
-  for (const id of ["upModelOn", "upSamOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
+  for (const id of ["upModelOn", "upSamOn", "upSamHandOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
+  if (F("upSamPrompt")) {
+    const savedFacePrompt = store.get("upSamPrompt", null);
+    if (typeof savedFacePrompt === "string") F("upSamPrompt").value = savedFacePrompt;
+    F("upSamPrompt").addEventListener("input", () => store.set("upSamPrompt", F("upSamPrompt").value));
+  }
+  if (F("upSamHandPrompt")) {
+    const savedHandPrompt = store.get("upSamHandPrompt", null);
+    if (typeof savedHandPrompt === "string") F("upSamHandPrompt").value = savedHandPrompt;
+    F("upSamHandPrompt").addEventListener("input", () => store.set("upSamHandPrompt", F("upSamHandPrompt").value));
+  }
   F("stripRefine").onchange = () => { F("stripRefineRow").hidden = !F("stripRefine").checked; save(); };
   // 四視圖：做新角色設定圖（工坊）；常用要求填進框裡；服裝參考圖（圖2）
   F("csOpen").onclick = async () => (await import("./charsheet.js")).open();
@@ -869,6 +879,11 @@ function isMossTurbo() {
 // 下拉選單有這個選項才換（ComfyUI 版本不同，清單可能不一樣）
 function pick(id, v) { if ([...F(id).options].some((o) => o.value === v)) F(id).value = v; }
 
+const ANIMA_MODEL_DEFAULTS = [
+  { match: /silvermoonmixAnimaEvolved_v2329B_bf16/i, steps: 28, cfg: 3, sampler: "euler_ancestral", scheduler: "normal", label: "silvermoonmixAnimaEvolved_v2329B_bf16" },
+];
+const animaModelDefault = (name = F("model")?.value) => ANIMA_MODEL_DEFAULTS.find((d) => d.match.test(String(name || ""))) || null;
+
 const KREA2_DEFAULTS = {
   width: 1024,
   height: 1536,
@@ -882,6 +897,49 @@ const KREA2_DEFAULTS = {
 };
 const normLoraKey = (n) => String(n || "").replace(/\\/g, "/").toLowerCase();
 const isKrea2DefaultLora = (name) => KREA2_DEFAULTS.loras.some((d) => normLoraKey(d.name) === normLoraKey(name));
+
+const MOSS_DEFAULT_LORAS = [
+  { name: "moss\\moss_context_detaile_tweaker_20261018_rank2.safetensors", strength: 0.6, title: "Moss detail tweaker" },
+  { name: "moss\\moss_anima_pure_text_slider_rank16.safetensors", strength: 0.4, title: "Moss Quality Enhance Textslider" },
+  { name: "moss\\mosStyleE6A2A6E5B9BBE69F94E58589.d3a56ac02d9fd35720552cb287e52d2d.safetensors", strength: 0.2, title: "Moss/Anima-style-梦幻柔光（nai5其五）" },
+  { name: "moss\\Moss-nai5-其三.safetensors", strength: 0.2, title: "Moss/Anima-油画湿润厚涂二次元（nai5其三）" },
+  { name: "moss\\MossKrea2Lzzyhale_mossBaseV2Preview.safetensors", strength: 0.9, title: "[Moss/Krea2]LzzyHale style" },
+];
+const isMossDefaultLora = (name) => {
+  const k = normLoraKey(name);
+  const b = baseName(name).toLowerCase();
+  return MOSS_DEFAULT_LORAS.some((d) => normLoraKey(d.name) === k || baseName(d.name).toLowerCase() === b);
+};
+
+function applyMossDefaultLoras() {
+  const avail = app.state?.models?.loras || [];
+  const hasMoss = S.loras.some((l) => l.enabled && !mismatch(l));
+  if (hasMoss) return;
+  let changed = false;
+  for (const d of MOSS_DEFAULT_LORAS) {
+    const wantKey = normLoraKey(d.name);
+    const wantBase = baseName(d.name).toLowerCase();
+    const found = avail.find((x) => normLoraKey(x.name) === wantKey)
+      || avail.find((x) => x.family === "moss" && baseName(x.name).toLowerCase() === wantBase);
+    if (!found) continue;
+    if (S.loras.some((x) => normLoraKey(x.name) === normLoraKey(found.name))) continue;
+    const info = loras.getLoraInfo?.(found.name);
+    const rawTrigs = [...(found.triggers || []), ...(info?.triggers || [])];
+    const triggers = [...new Set(rawTrigs.flatMap((x) => (typeof x === "string" ? x.split(",") : [])).map((s) => s.trim()).filter(Boolean))];
+    S.loras.push({
+      name: found.name,
+      strength: d.strength,
+      enabled: true,
+      title: found.title || info?.title || d.title || baseName(found.name),
+      min: found.min,
+      max: found.max,
+      slider: found.slider,
+      triggers,
+    });
+    changed = true;
+  }
+  if (changed) renderLoras();
+}
 
 function applyKrea2DefaultLoras() {
   const avail = app.state?.models?.loras || [];
@@ -914,6 +972,11 @@ function modelDefaults() {
     S.loras = S.loras.filter((x) => !isKrea2DefaultLora(x.name));
     renderLoras();
   }
+  // MOSS 預設 LoRA 組只給 MOSS 用，換到別的模型自動移除
+  if (fam() !== "moss" && S.loras.some((l) => isMossDefaultLora(l.name))) {
+    S.loras = S.loras.filter((x) => !isMossDefaultLora(x.name));
+    renderLoras();
+  }
   if (fam() === "moss") {
     if (isMossTurbo()) {
       F("steps").value = 10;
@@ -939,6 +1002,7 @@ function modelDefaults() {
         F("mossTardStr").value = String(wantStr);
       }
     }
+    applyMossDefaultLoras();
   }
   else if (fam() === "qwen21") { F("steps").value = isOfficialTurbo() ? 8 : isTurboModel() ? 6 : 25; F("cfg").value = isOfficialTurbo() || isTurboModel() ? 1 : 3; }
   // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設極光舊夢 LoRA
@@ -958,10 +1022,12 @@ function modelDefaults() {
   else if (fam() === "sdxl") { F("steps").value = isFastSdxl() ? 8 : 28; F("cfg").value = isFastSdxl() ? 1.5 : 5; pick("sampler", "euler_ancestral"); pick("scheduler", isFastSdxl() ? "sgm_uniform" : "normal"); }
   else if (fam() === "custom") { /* 步數、CFG 照工作流，這裡的不用 */ }
   else {
+    const customAnima = !isTurboModel() && !F("turboLora").value ? animaModelDefault() : null;
     if (isTurboModel()) { F("steps").value = 10; F("cfg").value = 1; }
     else if (F("turboLora").value) { F("steps").value = /anima-turbo-lora/i.test(F("turboLora").value) ? 10 : 12; F("cfg").value = 1; }
+    else if (customAnima) { F("steps").value = customAnima.steps; F("cfg").value = customAnima.cfg; }
     else { F("steps").value = 30; F("cfg").value = 5; }
-    pick("sampler", "euler_ancestral"); pick("scheduler", "normal");
+    pick("sampler", customAnima?.sampler || "euler_ancestral"); pick("scheduler", customAnima?.scheduler || "normal");
   }
   modelHint();
 }
@@ -1023,7 +1089,11 @@ function modelHint() {
         : "Qwen 2.1：25 步、CFG 3（負面提示詞有效、較慢）；CFG 改 1 快一倍，但負面詞失效。想快可加「Pruna 加速 8 步」LoRA。")
     : isTurboModel()
       ? "Anima Turbo：10 步、CFG 1、euler_ancestral＋normal。不要再疊 Turbo LoRA。"
-      : F("turboLora").value ? "加速 LoRA 開啟：10～12 步、CFG 1、euler_ancestral＋normal。" : "Anima 普通版：30 步、CFG 5、euler_ancestral＋normal。";
+      : F("turboLora").value
+        ? "加速 LoRA 開啟：10～12 步、CFG 1、euler_ancestral＋normal。"
+        : animaModelDefault()
+          ? `${animaModelDefault().label}：${animaModelDefault().steps} 步、CFG ${animaModelDefault().cfg}、${animaModelDefault().sampler}＋${animaModelDefault().scheduler}。`
+          : "Anima 普通版：30 步、CFG 5、euler_ancestral＋normal。";
   familyUI();
   syncWf();
 }
@@ -1234,11 +1304,18 @@ export function initModeDefaults(mode) {
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
   } else if (mode === "upscale") {
     if (F("count")) F("count").value = "1";
-    if (F("upModelOn")) F("upModelOn").checked = true;
-    if (F("upScale")) F("upScale").value = "2";
     if (F("upSamOn")) F("upSamOn").checked = false;
     if (F("upSamDenoise")) F("upSamDenoise").value = "0.4";
     if (F("upSamDenoiseOut")) F("upSamDenoiseOut").textContent = "0.4";
+    if (F("upSamHandOn")) F("upSamHandOn").checked = false;
+    if (F("upSamHandDenoise")) F("upSamHandDenoise").value = "0.4";
+    if (F("upSamHandDenoiseOut")) F("upSamHandDenoiseOut").textContent = "0.4";
+    if (F("upRefine")) F("upRefine").checked = false;
+    if (F("upDenoise")) F("upDenoise").value = "0.3";
+    if (F("upDenoiseOut")) F("upDenoiseOut").textContent = "0.3";
+    if (F("upRefineRow")) F("upRefineRow").hidden = true;
+    if (F("upModelOn")) F("upModelOn").checked = true;
+    if (F("upScale")) F("upScale").value = "2";
     if (F("upNvOn")) F("upNvOn").checked = false;
     if (F("upNvScale")) F("upNvScale").value = "2";
     if (F("upNvQuality")) F("upNvQuality").value = "ULTRA";
@@ -1247,8 +1324,6 @@ export function initModeDefaults(mode) {
       if (F(i)) F(i).value = "1";
       if (F(o)) F(o).textContent = "1";
     }
-    if (F("upRefine")) F("upRefine").checked = false;
-    if (F("upRefineRow")) F("upRefineRow").hidden = true;
   }
 }
 
@@ -1278,7 +1353,7 @@ export function syncUpscaleUI() {
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
-  // 放大模式只保留 3 段流水線（1. 模型放大 → 2. N 卡放大 → 3. SAM 修臉）：隱藏生圖模型、LoRA、取樣、精修、反推、X/Y 與重複的附加修臉
+  // 放大模式保留 4 段有序流水線（1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大）：隱藏生圖模型、LoRA、取樣、反推、X/Y 與重複的附加修臉
   const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   if (mode === "krea2_hybrid" && F("modelBox")) F("modelBox").hidden = true;
@@ -1287,13 +1362,14 @@ export function syncUpscaleUI() {
   setDockVisible("sampler", showAiStack);
   setDockVisible("extra", showAiStack);
   if (F("detailBox")) F("detailBox").hidden = true;
-  if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
   if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;
+  if (F("upSamHandRow") && F("upSamHandOn")) F("upSamHandRow").hidden = !F("upSamHandOn").checked;
+  if (F("upRefineWrap")) F("upRefineWrap").hidden = false;
+  if (F("upRefineRow") && F("upRefine")) F("upRefineRow").hidden = !F("upRefine").checked;
+  if (F("upModelRow") && F("upModelOn")) F("upModelRow").hidden = !F("upModelOn").checked;
   if (F("upNvRow") && F("upNvOn")) F("upNvRow").hidden = !F("upNvOn").checked;
   if (F("upNvStyleParams") && F("upNvStyle")) F("upNvStyleParams").hidden = F("upNvStyle").value === "none";
   if (F("initTagger")) F("initTagger").hidden = isUp;
-  if (F("upRefineWrap")) F("upRefineWrap").hidden = true;
-  if (F("upRefineRow")) F("upRefineRow").hidden = true;
   if (F("xyOpen")) F("xyOpen").hidden = isUp;
   const isInpaint = mode === "inpaint";
   if (F("sketchOpen")) F("sketchOpen").hidden = !isInpaint;
@@ -2104,8 +2180,8 @@ export function collectParams() {
       nv_local_tone: +(F("upNvLocalTone")?.value ?? 1),
       nv_local_struct: +(F("upNvLocalStruct")?.value ?? 1),
       nv_output_mix: +(F("upNvOutputMix")?.value ?? 1),
-      refine: false,
-      denoise: 0,
+      refine: !!F("upRefine")?.checked,
+      denoise: +(F("upDenoise")?.value || 0.3),
     };
     p.prompt = "";
     p.negative = "";
@@ -2169,7 +2245,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upSamHandOn", "upSamHandDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
@@ -2260,7 +2336,7 @@ function restore() {
     mossTardArtists: "", mossTardMix: "concat", mossTardStr: 1.0,
     negative: MODEL_PROMPTS.anima.negative,
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
-    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upDenoise: 0.3,
+    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upSamHandOn: false, upSamHandDenoise: 0.4, upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4,
@@ -2548,27 +2624,40 @@ async function generate() {
   if ((S.mode === "strip" || S.mode === "sheet") && !hasQwenTurbo && fam() !== "qwen21")
     return toast(modeName[S.mode] + "要用 Qwen 2.1 官方 Turbo（qwen_image_2.1_turbo_int8_convrot），模型清單裡找不到", "err");
   if (S.mode === "upscale") {
+    const samFaceOn = !!F("upSamOn")?.checked;
+    const samHandOn = !!F("upSamHandOn")?.checked;
+    const refineOn = !!F("upRefine")?.checked;
     const modelOn = F("upModelOn") ? F("upModelOn").checked : true;
     const nvOn = !!F("upNvOn")?.checked;
-    const samOn = !!F("upSamOn")?.checked;
-    if (!modelOn && !nvOn && !samOn) return toast("請至少開啟「模型放大」、「N 卡放大」或「SAM 修臉」其中一項", "err");
-    const samDenoise = +(F("upSamDenoise")?.value || 0.4);
-    if (!modelOn && !nvOn && samOn) {
-      await play.detailFromInput(S.init, "face", samDenoise);
+    if (!samFaceOn && !samHandOn && !refineOn && !modelOn && !nvOn) {
+      return toast("請至少開啟「SAM 修臉」、「SAM 修手」、「AI 精修細節」、「模型放大」或「N 卡放大」其中一項", "err");
+    }
+    const samFaceDenoise = +(F("upSamDenoise")?.value || 0.4);
+    const samHandDenoise = +(F("upSamHandDenoise")?.value || 0.4);
+    const refineDenoise = +(F("upDenoise")?.value || 0.3);
+    const upscaleCfg = { ...p.upscale, refine: refineOn, denoise: refineDenoise, model_on: modelOn, nv_on: nvOn };
+    const nodeWrap = F("genNodeWrap");
+    const nodeName = nodeWrap && !nodeWrap.hidden && F("genNode").value ? F("genNode").value : null;
+    if (samFaceOn || samHandOn) {
+      const pipeline = [];
+      if (samFaceOn) pipeline.push({ kind: "detail", what: "face", denoise: samFaceDenoise });
+      if (samHandOn) pipeline.push({ kind: "detail", what: "hand", denoise: samHandDenoise });
+      if (refineOn || modelOn || nvOn) pipeline.push({ kind: "upscale", upscale: upscaleCfg });
+      const [first, ...rest] = pipeline;
+      await play.detailFromInput(S.init, first.what, first.denoise, rest, nodeName);
       return;
     }
-    const q = { ...p, prompt: "", negative: "", upscale: { ...p.upscale, model_on: modelOn, nv_on: nvOn } };
+    const q = play.buildUpscaleParams(S.init?.params || null, baseParams(), p.init_image, upscaleCfg);
+    if (nodeName) q.node = nodeName;
     const btn = F("genBtn");
     btn.disabled = true;
     try {
-      const nodeWrap = F("genNodeWrap");
-      if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
       const r = await api("/api/generate", { json: { params: q, count: 1 } });
       for (const j of r.jobs) {
         S.pending.set(j.job, {
           seed: j.seed,
-          autoDetail: samOn,
-          detailDenoise: samDenoise,
+          autoDetail: false,
+          detailDenoise: samFaceDenoise,
           sourceParams: S.init?.params || null,
           mode: "upscale",
         });

@@ -31,9 +31,9 @@ test('openImageFolder 實作徹底解耦 ComfyUI 狀態，預置路徑快取零�
   assert.doesNotMatch(genSrc, /已在檔案總管開啟儲存資料夾/);
   // 3. 預置 cachedOutputDir，消除初次開窗等待 2000ms 超時延遲
   assert.match(genSrc, /let cachedOutputDir = "E:\\\\AI\\\\ComfyUI-aki\\\\ComfyUI-aki-v1.6\\\\ComfyUI\\\\output"/);
-  // 4. 軌道 1：使用同源 /api/reveal 與 .paintdeck_folder.json 錨點秒開資料夾
-  assert.match(genSrc, /\/api\/reveal/);
-  assert.match(genSrc, /\.paintdeck_folder\.json/);
+  // 4. 軌道 1：使用同源原生 /api/image/{id}/reveal（自動支援正常圖庫與回收區 _trash）秒開資料夾並選中圖檔
+  assert.match(genSrc, /\/api\/image\/\$\{rec\.id\}\/reveal/);
+  assert.match(genSrc, /AnimaWeb\\\\_trash\\\\\$\{rec\.id\}_/);
   // 5. 終極保底路徑複製
   assert.match(genSrc, /已複製圖片檔案路徑：/);
 });

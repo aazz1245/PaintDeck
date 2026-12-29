@@ -139,7 +139,7 @@ pub async fn shim_script(State(app): State<Shared>, UrlPath(file): UrlPath<Strin
 
 /// GET /api/plugin-ui/object_info/<node> → 轉送本機 ComfyUI 的節點定義（白名單）
 pub async fn object_info(State(app): State<Shared>, UrlPath(node): UrlPath<String>) -> Result<Response, ApiError> {
-    if node != "AnimaV6RandomPrompt" && node != "K2EditorialBuilder" {
+    if node != "AnimaV6RandomPrompt" && node != "K2EditorialBuilder" && node != "MOSSEditorialBuilder" {
         return Err(bad("不支援的節點名稱"));
     }
     if !app.comfy.live().online {

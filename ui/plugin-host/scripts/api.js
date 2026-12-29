@@ -15,10 +15,12 @@ export const api = {
     try {
       const isWardrobeRoll = url.includes("/anima-wardrobe-v6/roll");
       const isK2Build = url.includes("/k2ed/build");
-      if (resp.ok && (isWardrobeRoll || isK2Build)) {
+      const isMossBuild = url.includes("/mossed/build");
+      if (resp.ok && (isWardrobeRoll || isK2Build || isMossBuild)) {
         resp.clone().json().then((data) => {
           if (data && typeof data.text === "string" && data.text.trim()) {
-            window.__pdOnPluginPrompt?.(data.text, isK2Build ? "krea2" : "anima", data);
+            const src = isMossBuild ? "moss" : isK2Build ? "krea2" : "anima";
+            window.__pdOnPluginPrompt?.(data.text, src, data);
           }
         }).catch(() => {});
       }

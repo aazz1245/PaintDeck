@@ -29,6 +29,7 @@ mod api_play;
 mod api_refmod;
 mod api_wardrobe;
 mod api_k2ed;
+mod api_mossed;
 mod api_runninghub;
 mod api_sdapi;
 mod api_studio;
@@ -445,6 +446,7 @@ pub fn router(app: Shared) -> Router {
                 .post(api_gallery::image_update)
                 .delete(api_gallery::image_delete),
         )
+        .route("/api/image/{id}/reveal", post(api_gallery::image_reveal))
         .route("/api/images/batch", post(api_gallery::images_batch))
         .route("/api/trash/empty", post(api_gallery::trash_empty))
         .route("/api/export", post(api_gallery::export_zip))
@@ -494,6 +496,11 @@ pub fn router(app: Shared) -> Router {
         .route("/api/k2ed/x/{*rest}", get(api_k2ed::forward).post(api_k2ed::forward))
         .route("/api/k2ed/ext/{*rest}", get(api_k2ed::ext_file))
         .route("/k2ed/{*rest}", get(api_k2ed::forward).post(api_k2ed::forward))
+        .route("/api/mossed/status", get(api_mossed::status))
+        .route("/api/mossed/install", post(api_mossed::install))
+        .route("/api/mossed/x/{*rest}", get(api_mossed::forward).post(api_mossed::forward))
+        .route("/api/mossed/ext/{*rest}", get(api_mossed::ext_file))
+        .route("/mossed/{*rest}", get(api_mossed::forward).post(api_mossed::forward))
         .route("/api/scripts/{file}", get(api_wardrobe::shim_script))
         .route("/plugin-host/host.html", get(api_wardrobe::host_html))
         .route("/api/plugin-ui/object_info/{node}", get(api_wardrobe::object_info))

@@ -202,6 +202,37 @@ pub async fn image_info(State(app): State<Shared>, UrlPath(id): UrlPath<i64>) ->
     }
 }
 
+/// 決定檔案總管要定位的目標：(路徑, 是否只開資料夾)；回收區圖片會指向 output\AnimaWeb\_trash\{id}_{filename}
+pub fn resolve_reveal_target(paths: &Paths, r: &Row) -> Result<(PathBuf, bool), super::ApiError> {
+    let target = file_of(paths, r);
+    if target.is_file() {
+        return Ok((target, false));
+    }
+    if let Some(dir) = target.parent() {
+        if dir.is_dir() {
+            return Ok((dir.to_path_buf(), true));
+        }
+    }
+    Err(not_found("找不到圖片檔案與所在資料夾"))
+}
+
+/// POST /api/image/{id}/reveal：用檔案總管打開圖片所在資料夾並高亮選取（自動區分正常圖庫與回收區 _trash）
+pub async fn image_reveal(State(app): State<Shared>, UrlPath(id): UrlPath<i64>) -> ApiResult {
+    let row = app.db.image(id)?.ok_or_else(|| not_found("找不到圖片"))?;
+    let (target, folder_only) = resolve_reveal_target(&app.paths, &row)?;
+    let res = if folder_only {
+        crate::pe::win::open_folder(&target)
+    } else {
+        crate::pe::win::reveal(&target)
+    };
+    res.map_err(|e| bad(format!("打不開檔案總管：{e}")))?;
+    ok(json!({
+        "ok": true,
+        "path": target.to_string_lossy(),
+        "folder_only": folder_only,
+    }))
+}
+
 pub fn notify_gallery(app: &Shared, op: &str) {
     app.hub.send(json!({"type": "gallery", "op": op}));
 }
@@ -886,7 +917,7 @@ pub async fn tagger(State(app): State<Shared>, Body(body): Body) -> ApiResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{output_dir_stamp, prune_missing_now, thumb_size};
+    use super::{output_dir_stamp, prune_missing_now, resolve_reveal_target, thumb_size};
     use crate::db::Db;
     use crate::paths::Paths;
     use serde_json::json;
@@ -970,5 +1001,44 @@ mod tests {
         assert_eq!(pruned, 1);
         assert_eq!(db.image(keep_id).unwrap().unwrap()["deleted"], 0);
         assert_eq!(db.image(gone_id).unwrap().unwrap()["deleted"], 2);
+    }
+
+    #[test]
+    fn resolve_reveal_target_handles_normal_trash_and_missing_fallback() {
+        let tmp = TestDir::new("reveal");
+        let data = tmp.path().join("data");
+        let comfy = tmp.path().join("ComfyUI");
+        std::fs::create_dir_all(comfy.join("output").join("AnimaWeb").join("_trash")).unwrap();
+        let paths = Paths::new(&data, &tmp.path().join("ui"), Some(comfy));
+
+        // 1. 普通圖庫圖片存在 → 直接選取原圖
+        let normal_file = paths.output.join("AnimaWeb").join("krea2_00001_.png");
+        std::fs::write(&normal_file, b"ok").unwrap();
+        let mut normal_row = serde_json::Map::new();
+        normal_row.insert("id".into(), json!(10));
+        normal_row.insert("subfolder".into(), json!("AnimaWeb"));
+        normal_row.insert("filename".into(), json!("krea2_00001_.png"));
+        normal_row.insert("deleted".into(), json!(0));
+        let (p1, folder_only1) = resolve_reveal_target(&paths, &normal_row).unwrap();
+        assert_eq!(p1, normal_file);
+        assert!(!folder_only1);
+
+        // 2. 回收區圖片存在 → 直接選取 _trash\{id}_{filename}
+        let trash_file = paths.trash.join("80_krea2_hybrid_00080_.png");
+        std::fs::write(&trash_file, b"trash").unwrap();
+        let mut trash_row = serde_json::Map::new();
+        trash_row.insert("id".into(), json!(80));
+        trash_row.insert("subfolder".into(), json!("AnimaWeb"));
+        trash_row.insert("filename".into(), json!("krea2_hybrid_00080_.png"));
+        trash_row.insert("deleted".into(), json!(1));
+        let (p2, folder_only2) = resolve_reveal_target(&paths, &trash_row).unwrap();
+        assert_eq!(p2, trash_file);
+        assert!(!folder_only2);
+
+        // 3. 回收區檔案遺失但 _trash 目錄存在 → 回落只開 _trash 資料夾
+        std::fs::remove_file(&trash_file).unwrap();
+        let (p3, folder_only3) = resolve_reveal_target(&paths, &trash_row).unwrap();
+        assert_eq!(p3, paths.trash);
+        assert!(folder_only3);
     }
 }

@@ -950,35 +950,270 @@ pub fn face_bbox_detect_graph(image: &str, bbox_model: &str, threshold: f64) -> 
     g.nodes
 }
 
-/// SAM 3 框內精準分割（階段 B）：載入一次 SAM3_CKPT，把每個 (x, y, width, height) 臉框
-/// 透過原生 PrimitiveBoundingBox 餵給 SAM3_Detect（不傳 conditioning，走 box_inputs 精修路徑），
-/// 為每張人臉輸出高貼合度的輪廓遮罩
-pub fn sam3_boxes_detect_graph(image: &str, boxes: &[(u32, u32, u32, u32)], threshold: f64) -> Map<String, Value> {
+/// SAM 3 框內精準分割（階段 B）：載入一次 SAM3_CKPT，對每個 YOLO 人臉框先加 padding 做局部 ImageCrop
+/// 避免整張高解析豎圖被壓扁成 1008×1008 正方形造成雙眼特徵遺失，再透過 PrimitiveBoundingBox 餵給 SAM3_Detect，
+/// 並回傳各框對應的原圖裁切區域 `(cx0, cy0, cw, ch)` 供後端貼回原圖座標
+pub fn sam3_boxes_detect_graph(
+    image: &str,
+    boxes: &[(u32, u32, u32, u32)],
+    iw: u32,
+    ih: u32,
+    threshold: f64,
+) -> (Map<String, Value>, Vec<(u32, u32, u32, u32)>) {
     let mut g = Graph::new("anima");
     let ck = g.add("CheckpointLoaderSimple", json!({"ckpt_name": SAM3_CKPT}));
     let li = g.add("LoadImage", json!({"image": image}));
     let th = threshold.clamp(0.05, 0.95);
+    let max_w = iw.max(1);
+    let max_h = ih.max(1);
+    let mut crops = Vec::with_capacity(boxes.len());
     for &(x, y, w, h) in boxes {
-        let bw = w.max(1).min(16384);
-        let bh = h.max(1).min(16384);
-        let bx = x.min(16384);
-        let by = y.min(16384);
-        let bb = g.add("PrimitiveBoundingBox", json!({"x": bx, "y": by, "width": bw, "height": bh}));
+        let bw = w.max(1).min(max_w);
+        let bh = h.max(1).min(max_h);
+        let bx = x.min(max_w.saturating_sub(1));
+        let by = y.min(max_h.saturating_sub(1));
+        let pad = 32u32.max(bw.max(bh) / 2);
+        let cx0 = bx.saturating_sub(pad);
+        let cy0 = by.saturating_sub(pad);
+        let cx1 = bx.saturating_add(bw).saturating_add(pad).min(max_w);
+        let cy1 = by.saturating_add(bh).saturating_add(pad).min(max_h);
+        let cw = cx1.saturating_sub(cx0).max(1);
+        let ch = cy1.saturating_sub(cy0).max(1);
+        let rx = bx.saturating_sub(cx0);
+        let ry = by.saturating_sub(cy0);
+        let rw = bw.min(cw.saturating_sub(rx)).max(1);
+        let rh = bh.min(ch.saturating_sub(ry)).max(1);
+        let crop = g.add("ImageCrop", json!({"image": li, "x": cx0, "y": cy0, "width": cw, "height": ch}));
+        let bb = g.add("PrimitiveBoundingBox", json!({"x": rx, "y": ry, "width": rw, "height": rh}));
         let det = g.add(
             "SAM3_Detect",
             json!({
                 "model": ck,
-                "image": li,
+                "image": crop,
                 "bboxes": bb,
                 "threshold": th,
-                "refine_iterations": 2,
+                "refine_iterations": 1,
                 "individual_masks": true
             }),
         );
         let mi = g.add("MaskToImage", json!({"mask": det}));
         g.add("PreviewImage", json!({"images": mi}));
+        crops.push((cx0, cy0, cw, ch));
     }
-    g.nodes
+    (g.nodes, crops)
+}
+
+/// SAM 修臉預設通用眼部精修提示詞（全修臉入口統一使用，聚焦眼睛與五官細節、杜絕全身／背景詞干擾）
+pub const DEFAULT_FACE_DETAIL_PROMPT: &str = "detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face";
+/// SAM 修手預設通用手部精修提示詞（全修手入口統一使用，聚焦手指結構與自然解剖、杜絕全身／背景詞干擾）
+pub const DEFAULT_HAND_DETAIL_PROMPT: &str = "detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers";
+
+/// SAM 局部裁切重繪（修臉／修手）統一提示詞構建：一律採用「通用局部精修提示詞」邏輯，
+/// 不混入原圖全身／服裝／背景詞；清空時自動兜底各自預設通用詞，Krea 2 另補齊專屬特寫保護尾句。
+fn detail_prompt(fam: &str, part: &str, extra: &str, custom_prompt: Option<&str>) -> String {
+    let is_hand = part == "hand";
+    let default_core = if is_hand {
+        DEFAULT_HAND_DETAIL_PROMPT
+    } else {
+        DEFAULT_FACE_DETAIL_PROMPT
+    };
+    let core = custom_prompt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_core);
+    let ex = extra.trim();
+    let mut combined = if ex.is_empty() || core.to_lowercase().contains(&ex.to_lowercase()) {
+        core.to_string()
+    } else {
+        format!("{core}, {ex}")
+    };
+    if fam == "krea2" {
+        let low = combined.to_lowercase();
+        if is_hand {
+            if !low.contains("five well-proportioned fingers") {
+                if !combined.ends_with(['.', '!', '?']) {
+                    combined.push('.');
+                }
+                combined.push_str(" Close-up anime hand refinement, preserve original skin tone, sleeves, gloves, and pose, crisp anime lineart, smooth luminous skin shading, five well-proportioned fingers");
+            }
+        } else if !low.contains("no shadow crossing the face") {
+            if !combined.ends_with(['.', '!', '?']) {
+                combined.push('.');
+            }
+            combined.push_str(" Close-up anime face refinement, preserve original eye color, identity, hairstyle, and expression, crisp anime lineart, smooth luminous skin shading, soft even frontal fill light on the face, both eyes clearly lit and visible, no shadow crossing the face");
+        }
+    }
+    combined
+}
+
+/// Krea 2 Turbo 低重繪幅度有效步數保障：確保 steps × denoise 至少達到 4 步，避免 8 步 × 0.3 僅 2~3 步導致五官糊化
+fn detail_steps(p: &Value, fam: &str, denoise: f64) -> Option<Value> {
+    if fam != "krea2" {
+        return None;
+    }
+    let model = s(p.get("model"), "").to_lowercase();
+    if !model.contains("turbo") {
+        return None;
+    }
+    let base = i(p.get("steps"), 8).max(1);
+    if (base as f64) * denoise >= 4.0 {
+        return None;
+    }
+    let needed = (4.0 / denoise.max(0.05)).ceil() as i64;
+    Some(json!(needed.clamp(base, 16)))
+}
+
+/// 限制局部裁切區的 lanczos 最大虛拉倍率（單邊最多 2.0×、面積最多 4×），同時保底 512×512 且不縮小原裁切塊
+fn detail_work_size(rw: i64, rh: i64, pixels: f64, step: i64) -> (i64, i64) {
+    let area = (rw.max(1) * rh.max(1)) as f64;
+    let max_up_pixels = (area * 4.0).max(512.0 * 512.0).max(area);
+    let target = pixels.min(max_up_pixels);
+    fit_pixels(rw, rh, target, step)
+}
+
+/// 把局部裁切區 `(cx0, cy0, cw, ch)` 的灰階遮罩還原貼回 `(iw, ih)` 全圖座標
+pub fn paste_crop_mask(
+    crop_mask: &image::GrayImage,
+    crop: (u32, u32, u32, u32),
+    iw: u32,
+    ih: u32,
+) -> image::GrayImage {
+    let (cx0, cy0, cw, ch) = crop;
+    let resized;
+    let src = if crop_mask.dimensions() == (cw, ch) {
+        crop_mask
+    } else {
+        resized = image::imageops::resize(crop_mask, cw, ch, image::imageops::FilterType::Nearest);
+        &resized
+    };
+    let mut full = image::GrayImage::new(iw, ih);
+    for (dx, dy, px) in src.enumerate_pixels() {
+        let tx = cx0.saturating_add(dx);
+        let ty = cy0.saturating_add(dy);
+        if tx < iw && ty < ih {
+            full.put_pixel(tx, ty, *px);
+        }
+    }
+    full
+}
+
+/// 在指定人臉框內做雙向掃描線填洞：僅填補同時位於行與列有效白像素區間內的內部空洞（避免劉海遮擋把雙眼挖穿）
+pub fn fill_mask_holes_in_box(img: &mut image::GrayImage, bx: (u32, u32, u32, u32)) {
+    let (iw, ih) = img.dimensions();
+    let x0 = bx.0.min(iw);
+    let y0 = bx.1.min(ih);
+    let x1 = bx.0.saturating_add(bx.2).min(iw);
+    let y1 = bx.1.saturating_add(bx.3).min(ih);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let w = (x1 - x0) as usize;
+    let h = (y1 - y0) as usize;
+    let mut row_min = vec![usize::MAX; h];
+    let mut row_max = vec![0usize; h];
+    let mut col_min = vec![usize::MAX; w];
+    let mut col_max = vec![0usize; w];
+    for dy in 0..h {
+        for dx in 0..w {
+            if img.get_pixel(x0 + dx as u32, y0 + dy as u32).0[0] > 127 {
+                row_min[dy] = row_min[dy].min(dx);
+                row_max[dy] = row_max[dy].max(dx);
+                col_min[dx] = col_min[dx].min(dy);
+                col_max[dx] = col_max[dx].max(dy);
+            }
+        }
+    }
+    for dy in 0..h {
+        if row_min[dy] >= row_max[dy] {
+            continue;
+        }
+        for dx in row_min[dy]..=row_max[dy] {
+            if col_min[dx] < col_max[dx] && dy >= col_min[dx] && dy <= col_max[dx] {
+                img.put_pixel(x0 + dx as u32, y0 + dy as u32, image::Luma([255]));
+            }
+        }
+    }
+}
+
+/// 依 YOLO 人臉框產生柔和內切橢圓遮罩（完整罩住雙眼、鼻樑與嘴唇，貼回原圖比直角矩形更自然）
+pub fn make_elliptical_box_mask(bx: (u32, u32, u32, u32), iw: u32, ih: u32) -> image::GrayImage {
+    let mut out = image::GrayImage::new(iw, ih);
+    let (x, y, w, h) = bx;
+    if w == 0 || h == 0 || iw == 0 || ih == 0 {
+        return out;
+    }
+    let cx = x as f64 + w as f64 * 0.5;
+    let cy = y as f64 + h as f64 * 0.5;
+    let rx = (w as f64 * 0.52).max(1.0);
+    let ry = (h as f64 * 0.52).max(1.0);
+    let x0 = (cx - rx).floor().max(0.0) as u32;
+    let y0 = (cy - ry).floor().max(0.0) as u32;
+    let x1 = (cx + rx).ceil().min(iw as f64) as u32;
+    let y1 = (cy + ry).ceil().min(ih as f64) as u32;
+    for py in y0..y1 {
+        let ny = (py as f64 + 0.5 - cy) / ry;
+        let ny2 = ny * ny;
+        for px in x0..x1 {
+            let nx = (px as f64 + 0.5 - cx) / rx;
+            if nx * nx + ny2 <= 1.0 {
+                out.put_pixel(px, py, image::Luma([255]));
+            }
+        }
+    }
+    out
+}
+
+/// 校驗 SAM3 輸出遮罩是否完整覆蓋人臉與雙眼區；殘缺（如挖空雙眼只剩月牙下巴）時退回柔和橢圓 YOLO 臉框
+pub fn select_face_mask(
+    sam_full: Option<image::GrayImage>,
+    yolo_box: (u32, u32, u32, u32),
+    iw: u32,
+    ih: u32,
+) -> image::GrayImage {
+    let Some(mut sam) = sam_full else {
+        return make_elliptical_box_mask(yolo_box, iw, ih);
+    };
+    fill_mask_holes_in_box(&mut sam, yolo_box);
+    let bbox_ok = bbox_of(&sam)
+        .map(|bb| (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64 * 2000 >= iw as u64 * ih as u64)
+        .unwrap_or(false);
+    if !bbox_ok {
+        return make_elliptical_box_mask(yolo_box, iw, ih);
+    }
+    let (bx, by, bw, bh) = yolo_box;
+    let x0 = bx.min(iw);
+    let y0 = by.min(ih);
+    let x1 = bx.saturating_add(bw).min(iw);
+    let y1 = by.saturating_add(bh).min(ih);
+    if x0 >= x1 || y0 >= y1 {
+        return make_elliptical_box_mask(yolo_box, iw, ih);
+    }
+    let mut box_white = 0u64;
+    let box_total = (x1 - x0) as u64 * (y1 - y0) as u64;
+    // 眼部核心區域：YOLO 框橫向中 20%~80%、縱向上 15%~60%
+    let ex0 = x0 + ((x1 - x0) as f64 * 0.20) as u32;
+    let ex1 = (x0 + ((x1 - x0) as f64 * 0.80) as u32).max(ex0 + 1).min(x1);
+    let ey0 = y0 + ((y1 - y0) as f64 * 0.15) as u32;
+    let ey1 = (y0 + ((y1 - y0) as f64 * 0.60) as u32).max(ey0 + 1).min(y1);
+    let mut eye_white = 0u64;
+    let eye_total = (ex1 - ex0) as u64 * (ey1 - ey0) as u64;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            if sam.get_pixel(px, py).0[0] > 127 {
+                box_white += 1;
+                if px >= ex0 && px < ex1 && py >= ey0 && py < ey1 {
+                    eye_white += 1;
+                }
+            }
+        }
+    }
+    let fill_ok = box_total > 0 && box_white * 100 >= box_total * 45;
+    let eye_ok = eye_total > 0 && eye_white * 100 >= eye_total * 45;
+    if fill_ok && eye_ok {
+        sam
+    } else {
+        make_elliptical_box_mask(yolo_box, iw, ih)
+    }
 }
 
 /// 一張黑白遮罩圖的白色外框（亮度 > 127）；用在 SAM3 讀回來的遮罩
@@ -2053,14 +2288,17 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             let grow = i(dt.get("grow"), 8).clamp(0, 64);
             let blur = i(dt.get("blur"), 8).clamp(0, 64);
             let pixels = f(dt.get("pixels"), 1024.0 * 1024.0).clamp(256.0 * 256.0, 1536.0 * 1536.0);
+            let what = s(dt.get("what"), "face");
             let extra = s(dt.get("extra"), "").trim();
-            let text = if extra.is_empty() { prompt.clone() } else { format!("{prompt}, {extra}") };
+            let face_prompt = dt.get("face_prompt").and_then(Value::as_str);
+            let hand_prompt = dt.get("hand_prompt").and_then(Value::as_str);
+            let face_text = detail_prompt(&fam, "face", extra, face_prompt);
+            let hand_text = detail_prompt(&fam, "hand", extra, hand_prompt);
+            let step_override = detail_steps(p, &fam, den);
             let model = model_chain(&mut g, p, vec![]);
             let cfg = f(p.get("cfg"), 0.0);
-            let shared = (!q).then(|| {
-                let pos = g.text(&text);
-                (pos.clone(), g.neg_text(&pos, &negative, cfg))
-            });
+            let mut shared_face: Option<(Ref, Ref)> = None;
+            let mut shared_hand: Option<(Ref, Ref)> = None;
             let mut cur = g.add("LoadImage", json!({"image": init}));
             for (k, m) in masks.iter().enumerate() {
                 let Some(bb) = mask_bbox(&inp(m))? else {
@@ -2076,23 +2314,37 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                 let mi = g.add("MaskToImage", json!({"mask": lm}));
                 let crop = g.add("ImageCrop", json!({"image": mi, "width": rw, "height": rh, "x": x0, "y": y0}));
                 let rmask = g.add("ImageToMask", json!({"channel": "red", "image": crop}));
-                let (w0, h0) = fit_pixels(rw, rh, pixels, step);
+                let (w0, h0) = detail_work_size(rw, rh, pixels, step);
                 let work = g.scale(&region, w0, h0, "disabled", "lanczos");
                 let mut wmask = g.mask_scale(&rmask, w0, h0);
                 if grow > 0 {
                     let expand = 1i64.max((grow as f64 * w0 as f64 / rw as f64).trunc() as i64);
                     wmask = g.add("GrowMask", json!({"mask": wmask, "expand": expand, "tapered_corners": true}));
                 }
-                let (pos, neg) = match &shared {
-                    Some(x) => x.clone(),
-                    None => {
-                        let (a, b, _) = g.qtext(&text, &negative, std::slice::from_ref(&work));
-                        (a, b)
-                    }
+                let is_hand = what == "hand"
+                    || (what == "both" && m.as_str().map(|s| s.contains("_h")).unwrap_or(false));
+                let part_text = if is_hand { &hand_text } else { &face_text };
+                let (pos, neg) = if q {
+                    let (a, b, _) = g.qtext(part_text, &negative, std::slice::from_ref(&work));
+                    (a, b)
+                } else if is_hand {
+                    shared_hand
+                        .get_or_insert_with(|| {
+                            let pos = g.text(&hand_text);
+                            (pos.clone(), g.neg_text(&pos, &negative, cfg))
+                        })
+                        .clone()
+                } else {
+                    shared_face
+                        .get_or_insert_with(|| {
+                            let pos = g.text(&face_text);
+                            (pos.clone(), g.neg_text(&pos, &negative, cfg))
+                        })
+                        .clone()
                 };
                 let enc = g.encode(&work, w0, h0);
                 let lat = g.add("SetLatentNoiseMask", json!({"samples": enc, "mask": wmask}));
-                let smp = sample(&mut g, &model, &pos, &neg, &lat, p, seed + k as i64, den, None, (w0, h0));
+                let smp = sample(&mut g, &model, &pos, &neg, &lat, p, seed + k as i64, den, step_override.as_ref(), (w0, h0));
                 let out = g.decode(&smp, w0, h0);
                 let out = g.scale(&out, rw, rh, "disabled", "lanczos");
                 let cmask = if grow > 0 {
@@ -2121,36 +2373,65 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             (w, h) = (ow, oh);
         }
         "upscale" => {
+            // 固定執行順序：2. AI 精修細節（原解析度整圖擴散重繪）→ 3. 模型放大 → 4. N 卡放大
+            // （1.1 SAM 修臉與 1.2 SAM 修手於此之前由 /api/detail 接力完成）
             let init = p.get("init_image").cloned().unwrap_or(Value::Null);
             let (ow, oh) = image_size(&inp(&init))?;
             let up = p
                 .get("upscale")
                 .filter(|v| truthy(Some(v)))
                 .unwrap_or(&empty);
+            let refine_on = truthy(up.get("refine"));
             let model_on = up.get("model_on").map(|v| truthy(Some(v))).unwrap_or(true);
             let nv_on = truthy(up.get("nv_on"));
-            if !model_on && !nv_on {
-                return err("請至少開啟「模型放大」或「N 卡放大」其中一項");
+            if !refine_on && !model_on && !nv_on {
+                return err("請至少開啟「AI 精修細節」、「模型放大」或「N 卡放大」其中一項");
             }
-            let st = if q { 32 } else { 8 };
-            let (mut im, mut w0, mut h0) = if model_on {
+            let mut im = g.add("LoadImage", json!({"image": init}));
+            let (mut w0, mut h0) = (ow, oh);
+            if refine_on {
+                let den = f(up.get("denoise"), 0.3).clamp(0.05, 1.0);
+                let step_override = detail_steps(p, &fam, den);
+                let model = model_chain(&mut g, p, vec![]);
+                let (pos, neg) = if q {
+                    let (a, b, _) = g.qtext(&prompt, &negative, &[]);
+                    (a, b)
+                } else {
+                    let pos = g.text(&prompt);
+                    let neg = g.neg_text(&pos, &negative, f(p.get("cfg"), 0.0));
+                    (pos, neg)
+                };
+                let lat = g.encode(&im, w0, h0);
+                let smp = sample(
+                    &mut g,
+                    &model,
+                    &pos,
+                    &neg,
+                    &lat,
+                    p,
+                    seed,
+                    den,
+                    step_override.as_ref(),
+                    (w0, h0),
+                );
+                im = g.decode(&smp, w0, h0);
+            }
+            if model_on {
+                let st = if q { 32 } else { 8 };
                 let sc = f(up.get("scale"), 2.0);
-                let (tw, th) = (snap(ow as f64 * sc, st, 64), snap(oh as f64 * sc, st, 64));
+                let (tw, th) = (snap(w0 as f64 * sc, st, 64), snap(h0 as f64 * sc, st, 64));
                 let loader = g.add(
                     "UpscaleModelLoader",
                     json!({"model_name": raw(up, "upscaler", json!("4x-AnimeSharp.safetensors"))}),
                 );
-                let li = g.add("LoadImage", json!({"image": init}));
                 let up_im = g.add(
                     "ImageUpscaleWithModel",
-                    json!({"upscale_model": loader, "image": li}),
+                    json!({"upscale_model": loader, "image": im}),
                 );
-                let scaled = g.scale(&up_im, tw, th, "disabled", "lanczos");
-                (scaled, tw, th)
-            } else {
-                let li = g.add("LoadImage", json!({"image": init}));
-                (li, ow, oh)
-            };
+                im = g.scale(&up_im, tw, th, "disabled", "lanczos");
+                w0 = tw;
+                h0 = th;
+            }
             if nv_on {
                 let nv_sc = f(up.get("nv_scale"), 2.0).clamp(1.0, 4.0);
                 let nv_q = raw(up, "nv_quality", json!("ULTRA"));
@@ -2181,31 +2462,6 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                 }
                 w0 = snap(w0 as f64 * nv_sc, 8, 64);
                 h0 = snap(h0 as f64 * nv_sc, 8, 64);
-            }
-            if truthy(up.get("refine")) {
-                let model = model_chain(&mut g, p, vec![]);
-                let (pos, neg) = if q {
-                    let (a, b, _) = g.qtext(&prompt, &negative, &[]);
-                    (a, b)
-                } else {
-                    let pos = g.text(&prompt);
-                    let neg = g.neg_text(&pos, &negative, f(p.get("cfg"), 0.0));
-                    (pos, neg)
-                };
-                let lat = g.encode(&im, w0, h0);
-                let smp = sample(
-                    &mut g,
-                    &model,
-                    &pos,
-                    &neg,
-                    &lat,
-                    p,
-                    seed,
-                    f(up.get("denoise"), 0.3),
-                    None,
-                    (w0, h0),
-                );
-                im = g.decode(&smp, w0, h0);
             }
             (img, w, h) = (im, w0, h0);
         }
@@ -2975,7 +3231,7 @@ mod tests {
         assert_eq!(ks[0]["inputs"]["denoise"], 0.4);
         assert_ne!(ks[0]["inputs"]["seed"], ks[1]["inputs"]["seed"]);
         assert_eq!(by_class(&n, "UNETLoader").len(), 1, "共用一組模型");
-        assert_eq!(by_class(&n, "CLIPTextEncode")[0]["inputs"]["text"], "1girl, detailed face");
+        assert_eq!(by_class(&n, "CLIPTextEncode")[0]["inputs"]["text"], DEFAULT_FACE_DETAIL_PROMPT);
         // 第一塊：外框 100×120，四周留 max(24, 120/3=40)
         let crop = &by_class(&n, "ImageCrop")[0]["inputs"];
         assert_eq!((crop["x"].as_i64(), crop["y"].as_i64(), crop["width"].as_i64(), crop["height"].as_i64()), (Some(360), Some(160), Some(180), Some(200)));
@@ -3217,8 +3473,11 @@ mod tests {
         assert_eq!(gb.values().filter(|v| v["class_type"] == "ImpactSEGSToMaskList").count(), 1);
         assert_eq!(gb.values().filter(|v| v["class_type"] == "PreviewImage").count(), 1);
 
-        let gs = sam3_boxes_detect_graph("in.png", &[(100, 80, 120, 140), (420, 90, 110, 130)], 0.4);
+        let (gs, crops) = sam3_boxes_detect_graph("in.png", &[(100, 80, 120, 140), (420, 90, 110, 130)], 1024, 1536, 0.4);
         assert_eq!(gs.values().filter(|v| v["class_type"] == "CheckpointLoaderSimple").count(), 1);
+        assert_eq!(gs.values().filter(|v| v["class_type"] == "ImageCrop").count(), 2, "應先局部裁切再進 SAM3");
+        assert_eq!(crops.len(), 2);
+        assert_eq!(crops[0], (30, 10, 260, 280));
         let bbs: Vec<_> = gs.values().filter(|v| v["class_type"] == "PrimitiveBoundingBox").collect();
         assert_eq!(bbs.len(), 2);
         let dets: Vec<_> = gs.values().filter(|v| v["class_type"] == "SAM3_Detect").collect();
@@ -3226,10 +3485,147 @@ mod tests {
         for d in &dets {
             assert!(d["inputs"].get("bboxes").is_some(), "SAM3_Detect 應接 PrimitiveBoundingBox");
             assert!(d["inputs"].get("conditioning").is_none(), "走框提示精修時不應帶文字 conditioning");
-            assert_eq!(d["inputs"]["refine_iterations"], 2);
+            assert_eq!(d["inputs"]["refine_iterations"], 1);
             assert_eq!(d["inputs"]["individual_masks"], true);
         }
         assert_eq!(gs.values().filter(|v| v["class_type"] == "PreviewImage").count(), 2);
+    }
+
+    #[test]
+    fn sam3_mask_validation_and_krea2_detail_quality() {
+        // 1. 模擬 SAM3 挖空雙眼只剩月牙下巴 + 孤立耳尖 → 必須自動退回完整覆蓋眼部的橢圓 YOLO 臉框
+        let (iw, ih) = (1024u32, 1536u32);
+        let yolo_box = (400u32, 200u32, 200u32, 160u32);
+        let mut broken = image::GrayImage::new(iw, ih);
+        for py in 300..355 {
+            for px in 450..560 {
+                broken.put_pixel(px, py, image::Luma([255]));
+            }
+        }
+        for py in 240..270 {
+            for px in 405..430 {
+                broken.put_pixel(px, py, image::Luma([255]));
+            }
+        }
+        let fixed = select_face_mask(Some(broken), yolo_box, iw, ih);
+        // 橢圓兜底應覆蓋臉框中心眼部位置 (500, 255)
+        assert_eq!(fixed.get_pixel(500, 255).0[0], 255, "殘缺 SAM3 遮罩應退回橢圓臉框保住雙眼");
+        // 矩形四個外角不應為白（證明是柔和橢圓而非生硬矩形）
+        assert_eq!(fixed.get_pixel(400, 200).0[0], 0);
+
+        // 2. 模擬完整的 SAM3 人臉遮罩中間僅有一個小洞 → 掃描線填洞後保留 SAM3 精細輪廓
+        let mut good = make_elliptical_box_mask(yolo_box, iw, ih);
+        for py in 250..270 {
+            for px in 490..510 {
+                good.put_pixel(px, py, image::Luma([0]));
+            }
+        }
+        let healed = select_face_mask(Some(good), yolo_box, iw, ih);
+        assert_eq!(healed.get_pixel(500, 260).0[0], 255, "內部小洞應被填平");
+
+        // 3. Krea 2 Turbo 修臉：一律採用通用局部精修提示詞（即使原圖有超長全身詞也不混入）、低 denoise=0.3 有效步數補償、小裁切區限制過度 lanczos 虛拉
+        let dir = play_dir("krea2_detail", 1024, 1536, &[(434, 236, 662, 385)]);
+        let long_prompt = "Wide full-length mid-low angle anime character illustration of Lovely Labrynth of the Silver Castle from Yu-Gi-Oh! heeled shoes. ".repeat(5);
+        let p = json!({
+            "mode": "detail",
+            "family": "krea2",
+            "model": "krea2_anime_tuned_turbo_fp8_scaled.safetensors",
+            "prompt": long_prompt,
+            "negative": "",
+            "seed": 42,
+            "steps": 8,
+            "cfg": 1.0,
+            "denoise": 0.3,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "init_image": "in.png",
+            "detail": {"masks": ["m0.png"], "what": "face", "extra": ""}
+        });
+        let (n, _) = build(&p, &dir, 0).unwrap();
+        let ks = &by_class(&n, "KSampler")[0]["inputs"];
+        assert!(ks["steps"].as_i64().unwrap() >= 14, "denoise=0.3 時應補償至至少 14 步保證有效步數 >= 4");
+        let clips = by_class(&n, "CLIPTextEncode");
+        let clip_text = clips[0]["inputs"]["text"].as_str().unwrap();
+        assert!(clip_text.starts_with(DEFAULT_FACE_DETAIL_PROMPT), "未傳 face_prompt 時應兜底預設通用眼部詞：{clip_text}");
+        assert!(!clip_text.contains("heeled shoes"), "不應帶入全身長詞：{clip_text}");
+        assert!(clip_text.contains("no shadow crossing the face"), "Krea 2 應自動補齊均勻打光尾句");
+        // 裁切區約 380×301，限制單邊最多 2×，放大寬度應明顯小於原本虛拉的 1200
+        let up_scale = &by_class(&n, "ImageScale")[0]["inputs"];
+        assert!(up_scale["width"].as_i64().unwrap() <= 832, "不應將 380px 小臉暴力 lanczos 拉到 1200px");
+
+        // 4. 修手（hand）與臉手同修（both）：同樣嚴格採用通用局部精修提示詞，且臉／手各自獨立編碼不互污染
+        let mut p_hand = p.clone();
+        p_hand["detail"] = json!({"masks": ["m0.png"], "what": "hand", "hand_prompt": ""});
+        let (nh, _) = build(&p_hand, &dir, 0).unwrap();
+        let ch = by_class(&nh, "CLIPTextEncode");
+        let th = ch[0]["inputs"]["text"].as_str().unwrap();
+        assert!(th.starts_with(DEFAULT_HAND_DETAIL_PROMPT), "修手留空應兜底預設通用手部詞：{th}");
+        assert!(th.contains("five well-proportioned fingers"), "Krea 2 修手應自動補齊手部特寫尾句");
+
+        let p_anima_generic = json!({
+            "mode": "detail",
+            "family": "anima",
+            "model": "anima-turbo-v1.1.safetensors",
+            "prompt": "1girl, full body, castle background, dress, boots",
+            "negative": "",
+            "seed": 7,
+            "steps": 8,
+            "cfg": 1.0,
+            "denoise": 0.4,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "init_image": "in.png",
+            "detail": {"masks": ["m0.png"], "what": "face", "face_prompt": "detailed eyes"}
+        });
+        let (na, _) = build(&p_anima_generic, &dir, 0).unwrap();
+        let ca = by_class(&na, "CLIPTextEncode");
+        assert_eq!(ca[0]["inputs"]["text"].as_str().unwrap(), "detailed eyes");
+
+        // 5. 放大流水線後段順序：2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大，且允許單開 AI 精修細節
+        let p_up_all = json!({
+            "mode": "upscale",
+            "family": "krea2",
+            "model": "krea2_anime_tuned_turbo_fp8_scaled.safetensors",
+            "prompt": "1girl, silver hair, white dress",
+            "negative": "",
+            "seed": 99,
+            "steps": 8,
+            "cfg": 1.0,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "init_image": "in.png",
+            "upscale": {"refine": true, "denoise": 0.3, "model_on": true, "scale": 2, "nv_on": true, "nv_scale": 2, "nv_quality": "ULTRA", "nv_style": "none"}
+        });
+        let (nu, _) = build(&p_up_all, &dir, 0).unwrap();
+        let dec_id = nu.iter().find(|(_, v)| v["class_type"] == "VAEDecode").unwrap().0.clone();
+        let up_node = nu.iter().find(|(_, v)| v["class_type"] == "ImageUpscaleWithModel").unwrap();
+        assert_eq!(up_node.1["inputs"]["image"], json!([dec_id, 0]), "模型放大必須接在 AI 精修細節（VAEDecode）之後");
+        let scale_id = nu.iter().find(|(_, v)| v["class_type"] == "ImageScale").unwrap().0.clone();
+        let vsr_node = nu.iter().find(|(_, v)| v["class_type"] == "RTXVideoSuperResolution").unwrap();
+        assert_eq!(vsr_node.1["inputs"]["images"], json!([scale_id, 0]), "N 卡放大必須接在模型放大之後");
+        let up_ks = &by_class(&nu, "KSampler")[0]["inputs"];
+        assert!(up_ks["steps"].as_i64().unwrap() >= 14, "Krea 2 Turbo 精修低 denoise=0.3 應補償有效步數");
+
+        let p_refine_only = json!({
+            "mode": "upscale",
+            "family": "anima",
+            "model": "anima-turbo-v1.1.safetensors",
+            "prompt": "1girl, solo",
+            "negative": "",
+            "seed": 11,
+            "steps": 8,
+            "cfg": 1.0,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "init_image": "in.png",
+            "upscale": {"refine": true, "denoise": 0.3, "model_on": false, "nv_on": false}
+        });
+        let (nr, info_r) = build(&p_refine_only, &dir, 0).unwrap();
+        assert_eq!(by_class(&nr, "KSampler").len(), 1);
+        assert!(by_class(&nr, "ImageUpscaleWithModel").is_empty());
+        assert!(by_class(&nr, "RTXVideoSuperResolution").is_empty());
+        assert_eq!((info_r["width"].as_i64(), info_r["height"].as_i64()), (Some(1024), Some(1536)));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // 生圖玩法（2026-10-20 加）：X/Y 對照表、塗鴉畫布、差分（表情／動作）、修臉／修手（SAM3）、一鍵去背（BiRefNet）、變體，
 // 以及觀景窗／燈箱的「玩法…」選單。浮層都由這支程式自己建（不寫在 index.html），樣式在 css\play.css。
 // 後端：/api/generate 的 mode outpaint／diff／rembg／detail（graphs.rs）、/api/detail、/api/play/save_grid、/api/play/models（server\api_play.rs）
-import { $, $$, api, el, toast, uploadFile, closeModal } from "./util.js";
+import { $, $$, api, el, store, toast, uploadFile, closeModal } from "./util.js";
 import { setIc } from "./deck.js";
 import * as gen from "./gen.js";
 import { app } from "./state.js";
@@ -108,13 +108,83 @@ export async function vary(rec) {
 
 // ---------------------------------------------------------------- 修臉／修手（SAM3 找位置 → 每處裁下來放大重畫 → 貼回）
 const WHAT = { face: "臉", hand: "手", both: "臉和手" };
+export const DEFAULT_FACE_DETAIL_PROMPT = "detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face";
+export const DEFAULT_HAND_DETAIL_PROMPT = "detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers";
 
-export async function detail(rec, what = "face", quiet = false, customDenoise = null, sourceParams = null) {
+function getFaceDetailPrompt() {
+  const el = $("#upSamPrompt");
+  const raw = el ? el.value : store.get("upSamPrompt", null);
+  const val = typeof raw === "string" ? raw.trim() : "";
+  return val || DEFAULT_FACE_DETAIL_PROMPT;
+}
+
+function getHandDetailPrompt() {
+  const el = $("#upSamHandPrompt");
+  const raw = el ? el.value : store.get("upSamHandPrompt", null);
+  const val = typeof raw === "string" ? raw.trim() : "";
+  return val || DEFAULT_HAND_DETAIL_PROMPT;
+}
+
+/** 放大流水線 2→3→4（AI 精修細節 → 模型放大 → N 卡放大）參數組裝：開啟精修時自動繼承原圖模型、LoRA、取樣與原圖提示詞 */
+export function buildUpscaleParams(sourceParams, baseParams, initName, upscaleCfg) {
+  const base = baseParams || {};
+  const up = { ...(upscaleCfg || {}) };
+  if (up.refine) {
+    const raw = sourceParams && typeof sourceParams === "object" ? { ...base, ...sourceParams } : { ...base };
+    const q = prepareDetailParams(raw, base.model);
+    const srcMode = q.mode || "";
+    const resolvedPrompt = NO_REDRAW.includes(srcMode) ? "" : String(q.prompt_resolved || q.prompt || "").trim();
+    for (const k of DROP) delete q[k];
+    q.mode = "upscale";
+    q.init_image = initName;
+    q.prompt = resolvedPrompt;
+    q.upscale = up;
+    q.seed = null;
+    return q;
+  }
+  return {
+    ...base,
+    mode: "upscale",
+    init_image: initName,
+    prompt: "",
+    negative: "",
+    upscale: up,
+    seed: null,
+  };
+}
+
+async function runUpscaleStage(target, upscaleCfg, sourceParams = null, nodeName = null) {
+  const initName = target?.name || (await toInput(target)).name;
+  const q = buildUpscaleParams(sourceParams, gen.baseParams(), initName, upscaleCfg);
+  if (nodeName) q.node = nodeName;
+  const res = await api("/api/generate", { json: { params: q, count: 1 } });
+  for (const j of res.jobs) {
+    gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false, sourceParams: sourceParams || null, mode: "upscale" });
+  }
+  gen.S.lastSeed = res.jobs[0]?.seed;
+  gen.renderStrip();
+}
+
+async function advanceUpscalePipeline(target, nextSteps, sourceParams = null, nodeName = null, isInputObj = false) {
+  if (!nextSteps?.length) return;
+  const [next, ...rest] = nextSteps;
+  if (next.kind === "detail") {
+    if (isInputObj) {
+      await detailFromInput(target, next.what, next.denoise, rest, nodeName);
+    } else {
+      await detail(target, next.what, true, next.denoise, sourceParams, rest, nodeName);
+    }
+  } else if (next.kind === "upscale") {
+    await runUpscaleStage(target, next.upscale, sourceParams, nodeName);
+  }
+}
+
+export async function detail(rec, what = "face", quiet = false, customDenoise = null, sourceParams = null, nextSteps = null, nodeName = null) {
   try {
     const recParams = await fullParams(rec);
     if (["rembg", "xy", "video"].includes(recParams.mode)) return toast("這張圖不能修細節", "err");
     const base = gen.baseParams();
-    const raw = recParams.mode === "upscale" && sourceParams && typeof sourceParams === "object"
+    const raw = (recParams.mode === "upscale" || recParams.mode === "detail") && sourceParams && typeof sourceParams === "object"
       ? { ...base, ...sourceParams }
       : recParams;
     const p = prepareDetailParams(raw, base.model);
@@ -122,29 +192,62 @@ export async function detail(rec, what = "face", quiet = false, customDenoise = 
     p.init_image = r.name;
     if (!quiet) toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
     const denoise = customDenoise != null ? customDenoise : +($("#detailDenoise")?.value || 0.4);
-    const res = await api("/api/detail", { json: { params: p, what, denoise } });
-    for (const j of res.jobs) gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false });
+    const payload = { params: p, what, denoise };
+    if (what !== "hand") payload.face_prompt = getFaceDetailPrompt();
+    if (what !== "face") payload.hand_prompt = getHandDetailPrompt();
+    const res = await api("/api/detail", { json: payload });
+    const keepSource = sourceParams || recParams;
+    for (const j of res.jobs) {
+      gen.S.pending.set(j.job, {
+        seed: j.seed,
+        autoDetail: false,
+        upscalePipeline: nextSteps?.length ? nextSteps : null,
+        sourceParams: keepSource,
+        nodeName: nodeName || null,
+      });
+    }
     gen.renderStrip();
     toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）`, "ok");
   } catch (e) {
-    toast((quiet ? "自動修臉：" : "") + e.message, quiet ? "" : "err");
+    if (nextSteps?.length) {
+      toast(`SAM 修${WHAT[what]}：${e.message}（已略過並繼續下一步）`);
+      await advanceUpscalePipeline(rec, nextSteps, sourceParams, nodeName, false);
+      return;
+    }
+    toast((quiet ? `自動修${WHAT[what]}：` : "") + e.message, quiet ? "" : "err");
   }
 }
 
-export async function detailFromInput(initObj, what = "face", customDenoise = null) {
+export async function detailFromInput(initObj, what = "face", customDenoise = null, nextSteps = null, nodeName = null) {
   try {
     const base = gen.baseParams();
     const raw = { ...base, ...(initObj?.params || {}), init_image: initObj.name };
     const p = prepareDetailParams(raw, base.model);
     p.init_image = initObj.name;
     toast(`正在找${WHAT[what]}…（第一次要載入偵測模型，多等十幾秒）`);
-    const denoise = customDenoise != null ? customDenoise : +($("#upSamDenoise")?.value || $("#detailDenoise")?.value || 0.4);
-    const res = await api("/api/detail", { json: { params: p, what, denoise } });
-    for (const j of res.jobs) gen.S.pending.set(j.job, { seed: j.seed, autoDetail: false });
+    const denoise = customDenoise != null ? customDenoise : +((what === "hand" ? $("#upSamHandDenoise")?.value : $("#upSamDenoise")?.value) || $("#detailDenoise")?.value || 0.4);
+    const payload = { params: p, what, denoise };
+    if (what !== "hand") payload.face_prompt = getFaceDetailPrompt();
+    if (what !== "face") payload.hand_prompt = getHandDetailPrompt();
+    const res = await api("/api/detail", { json: payload });
+    for (const j of res.jobs) {
+      gen.S.pending.set(j.job, {
+        seed: j.seed,
+        autoDetail: false,
+        upscalePipeline: nextSteps?.length ? nextSteps : null,
+        sourceParams: initObj?.params || null,
+        nodeName: nodeName || null,
+      });
+    }
     gen.renderStrip();
     toast(`找到 ${res.found} 處${WHAT[what]}，已排進佇列重畫（重繪 ${denoise}）`, "ok");
   } catch (e) {
-    toast("SAM 修臉：" + e.message, "err");
+    if (nextSteps?.length) {
+      toast(`SAM 修${WHAT[what]}：${e.message}（已略過並繼續下一步）`);
+      await advanceUpscalePipeline(initObj, nextSteps, initObj?.params || null, nodeName, true);
+      return;
+    }
+    toast(`SAM 修${WHAT[what]}：` + e.message, "err");
   }
 }
 
@@ -473,6 +576,11 @@ export function onImage(job, rec) {
   if (run?.jobs.has(job)) { run.cells.set(run.jobs.get(job), rec); progress(); check(); }
   else if (gen.S.pending.has(job) && !rec?.params?.xy) {
     const pInfo = gen.S.pending.get(job);
+    if (pInfo?.upscalePipeline?.length && !["rembg", "xy", "video"].includes(rec?.mode)) {
+      advanceUpscalePipeline(rec, pInfo.upscalePipeline, pInfo.sourceParams || null, pInfo.nodeName || null, false)
+        .catch((e) => toast("放大流水線下一步失敗：" + e.message, "err"));
+      return;
+    }
     const shouldDetail = pInfo?.autoDetail !== undefined ? pInfo.autoDetail : $("#autoDetail")?.checked;
     if (shouldDetail && !["rembg", "xy", "video", "detail"].includes(rec?.mode)) {
       const denoise = pInfo?.detailDenoise != null ? pInfo.detailDenoise : +($("#detailDenoise")?.value || 0.4);

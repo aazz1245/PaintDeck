@@ -1,5 +1,5 @@
 // 左邊「隨機」頁（#taglib）：生成頁的分身。
-// 左＝原生外掛 UI iframe（比照 LoRA 管理器：Anima 隨機＝Comfyui-Anima-Wardrobe-V6，Krea 2 隨機＝Comfyui-K2-Editorial）；
+// 左＝原生外掛 UI iframe（比照 LoRA 管理器：Anima 隨機＝Comfyui-Anima-Wardrobe-V6，Krea 2 隨機＝Comfyui-K2-Editorial，MOSS 隨機＝Comfyui-MOSS-Editorial）；
 // 中＝借來的提示詞（含 AI 改寫）、LoRA 卡匣，底下黏著生成鈕＋最新一張；
 // 右＝借來的模型與輸入、尺寸與模式、取樣（步數、CFG、張數、種子、整套設定）、附加（高解析修復、構圖控制、自動修臉、X/Y）。
 import { $, el, api, toast, store } from "./util.js";
@@ -10,25 +10,42 @@ import * as pe from "./pe.js";
 const HOST_URL = {
   anima: "/plugin-host/host.html?engine=anima",
   krea2: "/plugin-host/host.html?engine=krea2",
+  moss: "/plugin-host/host.html?engine=moss",
 };
 const STATUS_URL = {
   anima: "/api/wardrobe/status",
   krea2: "/api/k2ed/status",
+  moss: "/api/mossed/status",
 };
 const INSTALL_URL = {
   anima: "/api/wardrobe/install",
   krea2: "/api/k2ed/install",
+  moss: "/api/mossed/install",
+};
+const FRAME_ID = {
+  anima: "#tlWardrobeFrame",
+  krea2: "#tlK2edFrame",
+  moss: "#tlMossedFrame",
+};
+const ENGINE_TITLE = {
+  anima: "Anima 隨機（Comfyui-Anima-Wardrobe-V6）",
+  krea2: "Krea 2 隨機（Comfyui-K2-Editorial）",
+  moss: "MOSS 隨機（Comfyui-MOSS-Editorial）",
 };
 
+function normEngine(v) {
+  return v === "krea2" || v === "moss" ? v : "anima";
+}
+
 let lenders = [];
-let engine = store.get("tl_engine", "anima") === "krea2" ? "krea2" : "anima";
-const loadedFrame = { anima: false, krea2: false };
-const latestPrompt = { anima: "", krea2: "" };
+let engine = normEngine(store.get("tl_engine", "anima"));
+const loadedFrame = { anima: false, krea2: false, moss: false };
+const latestPrompt = { anima: "", krea2: "", moss: "" };
 const pendingRerolls = new Map();
 let rerollSeq = 1;
 
 function frameOf(eng = engine) {
-  return $(eng === "krea2" ? "#tlK2edFrame" : "#tlWardrobeFrame");
+  return $(FRAME_ID[normEngine(eng)]);
 }
 
 function applyMode() {
@@ -64,7 +81,12 @@ async function restartComfy() {
 
 async function installEngine(eng) {
   const isK2 = eng === "krea2";
-  toast(isK2 ? "正在從本機 Comfyui-K2-Editorial.zip 解壓安裝…" : "安裝中…（從 GitHub 抓，約幾十秒）");
+  const isMoss = eng === "moss";
+  toast(isK2
+    ? "正在從本機 Comfyui-K2-Editorial.zip 解壓安裝…"
+    : isMoss
+      ? "安裝中…（從 GitHub 抓 Comfyui-MOSS-Editorial，含姿勢深度圖約需數十秒）"
+      : "安裝中…（從 GitHub 抓，約幾十秒）");
   try {
     const r = await api(INSTALL_URL[eng], { json: {}, timeout: 300000 });
     toast(r.restart ? "裝好了：重開 ComfyUI 就能用" : "已經裝好了", "ok");
@@ -78,7 +100,8 @@ function renderFallback(eng, st) {
   const box = $("#tlPluginFallback");
   if (!box) return;
   const isK2 = eng === "krea2";
-  const title = isK2 ? "Krea 2 隨機（Comfyui-K2-Editorial）" : "Anima 隨機（Comfyui-Anima-Wardrobe-V6）";
+  const isMoss = eng === "moss";
+  const title = ENGINE_TITLE[normEngine(eng)];
   const nodes = [el("b", {}, title)];
   if (st?.error) {
     nodes.push(el("div", { class: "err sm" }, st.error));
@@ -97,6 +120,11 @@ function renderFallback(eng, st) {
           el("button", { type: "button", class: "akey", onclick: () => loadEngine("krea2", true) }, "重新檢查"),
         );
       }
+    } else if (isMoss) {
+      nodes.push(
+        el("div", { class: "notice sm" }, "MOSS 隨機使用 ComfyUI 外掛 Comfyui-MOSS-Editorial（原生五頁面板），裝在本機 ComfyUI 的 custom_nodes。"),
+        el("button", { type: "button", class: "akey go", onclick: () => installEngine("moss") }, "安裝 MOSS 隨機外掛"),
+      );
     } else {
       nodes.push(
         el("div", { class: "notice sm" }, "Anima 隨機使用 ComfyUI 外掛 Comfyui-Anima-Wardrobe-V6（原生面板），裝在本機 ComfyUI 的 custom_nodes。"),
@@ -116,16 +144,18 @@ function renderFallback(eng, st) {
   }
   box.replaceChildren(...nodes);
   box.hidden = false;
-  $("#tlWardrobeFrame").hidden = true;
-  $("#tlK2edFrame").hidden = true;
+  for (const id of Object.values(FRAME_ID)) {
+    const f = $(id);
+    if (f) f.hidden = true;
+  }
 }
 
 async function loadEngine(eng = engine, forceReload = false) {
+  eng = normEngine(eng);
   syncTabs();
   const fb = $("#tlPluginFallback");
-  const wFrame = $("#tlWardrobeFrame");
-  const kFrame = $("#tlK2edFrame");
-  if (!wFrame || !kFrame) return;
+  const target = frameOf(eng);
+  if (!target) return;
 
   let st;
   try { st = await api(STATUS_URL[eng]); } catch (e) { st = { error: e.message }; }
@@ -134,9 +164,10 @@ async function loadEngine(eng = engine, forceReload = false) {
     return;
   }
   if (fb) fb.hidden = true;
-  wFrame.hidden = eng !== "anima";
-  kFrame.hidden = eng !== "krea2";
-  const target = frameOf(eng);
+  for (const [key, id] of Object.entries(FRAME_ID)) {
+    const f = $(id);
+    if (f) f.hidden = key !== eng;
+  }
   if (forceReload || !loadedFrame[eng] || !target.src || target.src === "about:blank") {
     loadedFrame[eng] = true;
     target.src = `${HOST_URL[eng]}&t=${Date.now()}`;
@@ -199,7 +230,7 @@ export function init() {
 
   for (const b of document.querySelectorAll("#tlEngineTabs button[data-eng]")) {
     b.onclick = () => {
-      const next = b.dataset.eng === "krea2" ? "krea2" : "anima";
+      const next = normEngine(b.dataset.eng);
       if (next === engine) return;
       engine = next;
       store.set("tl_engine", engine);
@@ -213,7 +244,7 @@ export function init() {
     if (e.origin && e.origin !== location.origin) return;
     const d = e.data;
     if (!d || typeof d !== "object") return;
-    const eng = d.engine === "krea2" ? "krea2" : "anima";
+    const eng = normEngine(d.engine);
     if (d.type === "PAINTDECK_PLUGIN_PROMPT") {
       if (typeof d.text === "string" && d.text.trim()) {
         latestPrompt[eng] = d.text.trim();

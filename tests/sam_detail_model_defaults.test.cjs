@@ -30,12 +30,16 @@ function loadPrepareDetail(unets = ["FlanimeAnima_v20.safetensors"]) {
   return ctx.prepareDetailParams;
 }
 
-test("index.html reverts multi-select face/hand checkboxes and has no SAM model selector", () => {
+test("index.html exposes independent 1.1 SAM face, 1.2 SAM hand, 2. AI refine and has no SAM model selector", () => {
   assert.doesNotMatch(indexHtml, /id="upSamFace"/);
   assert.doesNotMatch(indexHtml, /id="upSamHand"/);
   assert.doesNotMatch(indexHtml, /id="upSamModel"/);
   assert.match(indexHtml, /id="upSamOn"/);
   assert.match(indexHtml, /id="upSamDenoise"/);
+  assert.match(indexHtml, /id="upSamHandOn"/);
+  assert.match(indexHtml, /id="upSamHandDenoise"/);
+  assert.match(indexHtml, /id="upRefine"/);
+  assert.match(indexHtml, /id="upDenoise"/);
 });
 
 test("prepareDetailParams preserves the exact model and sampling params used during generation", () => {
@@ -107,8 +111,25 @@ test("prepareDetailParams falls back to active model when external image has no 
 });
 
 test("gen.js preserves sourceParams handoff and toInputWithParams without breaking syncUpscaleUI", () => {
-  assert.match(genJs, /await play\.detailFromInput\(S\.init, "face", samDenoise\);/);
+  assert.match(genJs, /await play\.detailFromInput\(S\.init, first\.what, first\.denoise, rest, nodeName\);/);
+  assert.match(genJs, /play\.buildUpscaleParams\(S\.init\?\.params \|\| null, baseParams\(\), p\.init_image, upscaleCfg\)/);
   assert.match(genJs, /sourceParams: S\.init\?\.params \|\| null,/);
   assert.match(genJs, /async function toInputWithParams\(rec\)/);
   assert.match(genJs, /if \(F\("modelBox"\)\) F\("modelBox"\)\.hidden = !showAiStack;/);
+});
+
+test("both SAM face and hand detail entry points share unified generic local refinement prompts", () => {
+  assert.match(indexHtml, /id="upSamPrompt"/);
+  assert.match(indexHtml, /detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face/);
+  assert.match(indexHtml, /id="upSamHandPrompt"/);
+  assert.match(indexHtml, /detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers/);
+  assert.match(genJs, /store\.get\("upSamPrompt"/);
+  assert.match(genJs, /store\.set\("upSamPrompt"/);
+  assert.match(genJs, /store\.get\("upSamHandPrompt"/);
+  assert.match(genJs, /store\.set\("upSamHandPrompt"/);
+  assert.match(playJs, /DEFAULT_FACE_DETAIL_PROMPT/);
+  assert.match(playJs, /DEFAULT_HAND_DETAIL_PROMPT/);
+  assert.match(playJs, /payload\.face_prompt = getFaceDetailPrompt\(\)/);
+  assert.match(playJs, /payload\.hand_prompt = getHandDetailPrompt\(\)/);
+  assert.match(playJs, /export function buildUpscaleParams/);
 });

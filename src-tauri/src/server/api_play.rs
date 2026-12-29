@@ -149,7 +149,7 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
         let bbox_pid = app.comfy.submit(&Value::Object(bbox_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
         let bbox_h = wait_history(&app, &bbox_pid, "人臉偵測").await.map_err(bad)?;
         let bbox_pngs = collect_preview_pngs(&app, &bbox_h).await?;
-        let (boxes, fallback_imgs): (Vec<(u32, u32, u32, u32)>, Vec<image::GrayImage>) =
+        let boxes: Vec<(u32, u32, u32, u32)> =
             blocking(move || -> Result<_, String> {
                 let mut found = vec![];
                 for bytes in &bbox_pngs {
@@ -159,29 +159,24 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
                     if area * 2000 < iw as u64 * ih as u64 {
                         continue;
                     }
-                    found.push((area, (bb.0, bb.1, bb.2 - bb.0, bb.3 - bb.1), img));
+                    found.push((area, (bb.0, bb.1, bb.2 - bb.0, bb.3 - bb.1)));
                 }
                 found.sort_by_key(|x| std::cmp::Reverse(x.0));
                 found.truncate(MAX_PARTS);
-                let mut bs = Vec::with_capacity(found.len());
-                let mut imgs = Vec::with_capacity(found.len());
-                for (_, bx, im) in found {
-                    bs.push(bx);
-                    imgs.push(im);
-                }
-                Ok((bs, imgs))
+                Ok(found.into_iter().map(|x| x.1).collect())
             })
             .await
             .map_err(bad)?;
 
-        // 階段 B：把每張臉框交給原生 SAM3_Detect（box_inputs 路徑）做精細輪廓分割，空遮罩以 YOLO 框兜底
-        let sam_pngs = if !boxes.is_empty() {
-            let sam_nodes = graphs::sam3_boxes_detect_graph(&init, &boxes, th);
+        // 階段 B：對每張臉先做局部裁切再交給原生 SAM3_Detect（box_inputs 路徑）做精細輪廓分割，
+        // 避免整張豎圖壓成 1008×1008 挖空雙眼；殘缺遮罩自動退回柔和橢圓 YOLO 臉框
+        let (sam_pngs, sam_crops) = if !boxes.is_empty() {
+            let (sam_nodes, crops) = graphs::sam3_boxes_detect_graph(&init, &boxes, iw, ih, th);
             let sam_pid = app.comfy.submit(&Value::Object(sam_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
             let sam_h = wait_history(&app, &sam_pid, "SAM3 輪廓分割").await.map_err(bad)?;
-            collect_preview_pngs(&app, &sam_h).await?
+            (collect_preview_pngs(&app, &sam_h).await?, crops)
         } else {
-            vec![]
+            (vec![], vec![])
         };
 
         let hand_pngs = if what == "both" {
@@ -195,17 +190,15 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
 
         blocking(move || -> Result<Vec<String>, String> {
             let mut list = vec![];
-            for (k, fb_img) in fallback_imgs.into_iter().enumerate() {
-                let chosen = match sam_pngs.get(k) {
-                    Some(bytes) => {
-                        let s_img = decode_mask_luma(bytes, iw, ih)?;
-                        let ok_sam = graphs::bbox_of(&s_img)
-                            .map(|bb| (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64 * 2000 >= iw as u64 * ih as u64)
-                            .unwrap_or(false);
-                        if ok_sam { s_img } else { fb_img }
+            for (k, bx) in boxes.into_iter().enumerate() {
+                let sam_full = match (sam_pngs.get(k), sam_crops.get(k)) {
+                    (Some(bytes), Some(&crop)) => {
+                        let local = decode_mask_luma(bytes, crop.2, crop.3)?;
+                        Some(graphs::paste_crop_mask(&local, crop, iw, ih))
                     }
-                    None => fb_img,
+                    _ => None,
                 };
+                let chosen = graphs::select_face_mask(sam_full, bx, iw, ih);
                 let area = graphs::bbox_of(&chosen)
                     .map(|bb| (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64)
                     .unwrap_or(0);
@@ -233,18 +226,24 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
         .await
         .map_err(bad)?
     } else {
-        let words: Vec<&str> = match what {
-            "hand" => vec!["hand"],
-            "both" => vec!["face", "hand"],
-            _ => vec!["face"],
+        let words: Vec<(&str, &str)> = match what {
+            "hand" => vec![("hand", "h")],
+            "both" => vec![("face", "f"), ("hand", "h")],
+            _ => vec![("face", "f")],
         };
-        let nodes = graphs::detect_graph(&init, &words, th);
-        let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
-        let h = wait_history(&app, &pid, "偵測").await.map_err(bad)?;
-        let pngs = collect_preview_pngs(&app, &h).await?;
+        let mut tagged_pngs: Vec<(&'static str, Vec<u8>)> = vec![];
+        for (word, tag) in words {
+            let nodes = graphs::detect_graph(&init, &[word], th);
+            let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+            let h = wait_history(&app, &pid, "偵測").await.map_err(bad)?;
+            let prefix: &'static str = if tag == "h" { "h" } else { "f" };
+            for bytes in collect_preview_pngs(&app, &h).await? {
+                tagged_pngs.push((prefix, bytes));
+            }
+        }
         blocking(move || -> Result<Vec<String>, String> {
             let mut list = vec![];
-            for (k, bytes) in pngs.iter().enumerate() {
+            for (k, (prefix, bytes)) in tagged_pngs.iter().enumerate() {
                 let img = decode_mask_luma(bytes, iw, ih)?;
                 let Some(bb) = graphs::bbox_of(&img) else {
                     continue;
@@ -254,7 +253,7 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
                 if area * 2000 < iw as u64 * ih as u64 {
                     continue;
                 }
-                let name = format!("aw_detail_{stamp}_{k}.png");
+                let name = format!("aw_detail_{stamp}_{prefix}{k}.png");
                 img.save(input.join(&name)).map_err(|e| format!("存遮罩失敗：{e}"))?;
                 list.push((area, name));
             }
@@ -292,6 +291,19 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
         p.shift_remove(k);
     }
     let extra = b.get("extra").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    // 兩個 SAM 局部裁切重繪（修臉／修手）統一採用「通用局部精修提示詞」邏輯；留空或未傳時自動兜底各自預設通用詞
+    let face_prompt = b
+        .get("face_prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(graphs::DEFAULT_FACE_DETAIL_PROMPT);
+    let hand_prompt = b
+        .get("hand_prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(graphs::DEFAULT_HAND_DETAIL_PROMPT);
     let n = masks.len();
     // 原圖（或純放大圖／外部匯入圖）若沒有記錄有效主模型，自動補一個 ComfyUI 現有的 UNET 模型，免得 UNETLoader 收到空字串失敗
     let model_empty = p
@@ -312,7 +324,7 @@ pub async fn detail(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     }
     p.insert("mode".into(), json!("detail"));
     p.insert("init_image".into(), json!(init));
-    p.insert("detail".into(), json!({"masks": masks, "what": what, "extra": extra, "from_mode": mode}));
+    p.insert("detail".into(), json!({"masks": masks, "what": what, "extra": extra, "face_prompt": face_prompt, "hand_prompt": hand_prompt, "from_mode": mode}));
     p.insert("denoise".into(), json!(b.get("denoise").and_then(Value::as_f64).unwrap_or(0.4).clamp(0.05, 1.0)));
     p.insert("seed".into(), json!(random_seed()));
     let jobs = api_gen::submit_jobs(&app, p, 1).await?;

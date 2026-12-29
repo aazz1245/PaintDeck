@@ -16,9 +16,10 @@
   }
   #pdHostLoading.err { color: #fca5a5; padding: 16px; text-align: center; }
 
-  /* 讓兩個外掛的原生彈窗滿版平鋪在 iframe 內，比照 LoRA 管理器嵌入體驗 */
+  /* 讓外掛的原生彈窗滿版平鋪在 iframe 內，比照 LoRA 管理器嵌入體驗 */
   body > div[class*="mask"],
   body > .k2ed-mask,
+  body > .mossed-mask,
   body > .av3-mask,
   body > .aw-mask {
     position: fixed !important;
@@ -32,6 +33,7 @@
   }
   body > div[class*="mask"] > div,
   .k2ed-panel,
+  .mossed-panel,
   .av3-panel,
   .aw-panel {
     width: 100vw !important;
@@ -51,20 +53,29 @@ import { app } from "/api/scripts/app.js";
 import { api } from "/api/scripts/api.js";
 
 const params = new URLSearchParams(location.search);
-const engine = params.get("engine") === "krea2" ? "krea2" : "anima";
-const CFG = engine === "krea2"
-  ? {
-      nodeName: "K2EditorialBuilder",
-      scriptUrl: "/api/k2ed/ext/k2ed_panel.js",
-      storageKey: "pd_native_widgets_k2ed_v1",
-      openRe: /打开设置面板|设置面板/,
-    }
-  : {
-      nodeName: "AnimaV6RandomPrompt",
-      scriptUrl: "/api/wardrobe/ext/anima_wardrobe_v4_studio.js",
-      storageKey: "pd_native_widgets_wardrobe_v1",
-      openRe: /打开随机面板|随机面板/,
-    };
+const rawEngine = params.get("engine");
+const engine = rawEngine === "krea2" || rawEngine === "moss" ? rawEngine : "anima";
+const CFG_MAP = {
+  krea2: {
+    nodeName: "K2EditorialBuilder",
+    scriptUrl: "/api/k2ed/ext/k2ed_panel.js",
+    storageKey: "pd_native_widgets_k2ed_v1",
+    openRe: /打开设置面板|设置面板/,
+  },
+  moss: {
+    nodeName: "MOSSEditorialBuilder",
+    scriptUrl: "/api/mossed/ext/mossed_panel.js",
+    storageKey: "pd_native_widgets_mossed_v1",
+    openRe: /打开设置面板|设置面板/,
+  },
+  anima: {
+    nodeName: "AnimaV6RandomPrompt",
+    scriptUrl: "/api/wardrobe/ext/anima_wardrobe_v4_studio.js",
+    storageKey: "pd_native_widgets_wardrobe_v1",
+    openRe: /打开随机面板|随机面板/,
+  },
+};
+const CFG = CFG_MAP[engine];
 
 const loadingEl = document.getElementById("pdHostLoading");
 let latestText = "";
@@ -150,6 +161,12 @@ function buildWidgetsFromObjectInfo(info) {
 
 function findPanelRollButton() {
   const buttons = [...document.querySelectorAll("button")].filter((b) => b.offsetParent !== null);
+  if (engine === "moss") {
+    return document.querySelector("#mossed-rnd")
+      || buttons.find((b) => /随机/.test(b.textContent || "") && !/关闭|清/.test(b.textContent || ""))
+      || document.querySelector("#mossed-gen")
+      || buttons.find((b) => /刷新预览|生成预览|预览|组/.test(b.textContent || ""));
+  }
   if (engine === "krea2") {
     return buttons.find((b) => /随机/.test(b.textContent || "") && !/关闭|清/.test(b.textContent || ""))
       || buttons.find((b) => /生成预览|预览|组/.test(b.textContent || ""));
@@ -210,7 +227,7 @@ window.addEventListener("message", (e) => {
   if (e.data?.type === "PAINTDECK_PLUGIN_REROLL") {
     triggerReroll(e.data.id);
   } else if (e.data?.type === "PAINTDECK_PLUGIN_GET_PROMPT") {
-    const ta = document.querySelector("#k2ed-ta");
+    const ta = document.querySelector("#k2ed-ta") || document.querySelector("#mossed-ta");
     const txt = (ta && ta.value.trim()) ? ta.value.trim() : latestText;
     notifyParent("PAINTDECK_PLUGIN_PROMPT", { text: txt, explicit: true });
   }
@@ -227,11 +244,11 @@ function installKeepOpenObserver() {
   mo.observe(document.body, { childList: true, attributes: true, subtree: true, attributeFilter: ["style"] });
 }
 
-// 監聽 K2 預覽文字框手動編輯
+// 監聽 K2／MOSS 預覽文字框手動編輯
 document.addEventListener("input", (e) => {
-  if (e.target && e.target.id === "k2ed-ta") {
+  if (e.target && (e.target.id === "k2ed-ta" || e.target.id === "mossed-ta")) {
     latestText = e.target.value || "";
-    notifyParent("PAINTDECK_PLUGIN_PROMPT", { text: latestText, source: "krea2" });
+    notifyParent("PAINTDECK_PLUGIN_PROMPT", { text: latestText, source: e.target.id === "mossed-ta" ? "moss" : "krea2" });
   }
 });
 

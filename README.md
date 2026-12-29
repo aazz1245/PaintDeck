@@ -33,10 +33,10 @@
 - **MOSS 多圖參考（MultiRef）**：支援多參考圖角色指派、拖曳排序與原生編輯格式自動對應。
 
 ### 3. 進階後製、控制與看圖體驗
-- **3 階段放大管線**：按固定順序自由開關組合 **1. 模型放大（預設 `4x-AnimeSharp`）→ 2. NVIDIA DLSS5 風格放大（RTX VSR Pro）→ 3. SAM 修臉**。
-- **二次元專用人臉偵測 + 原生 SAM 3 精準修臉**：
-  - 使用 `bbox/99coins_anime_girl_face_box.pt`（Ultralytics + `BboxDetectorSEGS`）定位動漫人臉框，再以原生 `PrimitiveBoundingBox` 餵入 `SAM3_Detect` 進行框內高精細輪廓分割（缺模型時自動平滑回退純 SAM 3 文字偵測）。
-  - 修臉重繪嚴格沿用原圖實際生圖使用的模型與參數（`Krea2 Hybrid` 自動沿用後段 Turbo 模型與參數）。
+- **4 階段放大流水線**：按固定順序自由開關組合 **1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節（整圖擴散重繪，自動沿用原圖模型與提示詞）→ 3. 模型放大（預設 `4x-AnimeSharp`）→ 4. NVIDIA DLSS5 風格放大（RTX VSR Pro）**。
+- **二次元專用人臉偵測 + 局部裁切 SAM 3 修臉／修手**：
+  - 使用 `bbox/99coins_anime_girl_face_box.pt` 定位動漫人臉框後，先做局部裁切再餵入原生 `SAM3_Detect` 進行高精細輪廓分割，並加入雙向掃描線填洞與眼部覆蓋率校驗（殘缺自動退回柔和橢圓臉框保住雙眼）；同時限制過小裁切區的 `lanczos` 虛拉倍率並保障 Krea 2 Turbo 低重繪有效步數。
+  - 修臉／修手統一採用「通用局部精修提示詞」邏輯（`#upSamPrompt`／`#upSamHandPrompt` 全入口共用），徹底避免原圖全身／背景長詞造成概念污染；重繪嚴格沿用原圖實際生圖使用的模型與參數（`Krea2 Hybrid` 自動沿用後段 Turbo 模型與參數）。
 - **控制網路增強（2.9B Depth Auto-Remap）**：支援 `depth_remap`（`AnimaLLLiteRemapApply`）、`depth_anything`（`DepthAnythingPreprocessor`）與自訂控制／前處理模型選擇。
 - **圖生圖無損原圖二採**：圖生圖尺寸改為可選項，未填寫寬高或未選預設晶片時預設按輸入圖原始尺寸執行（自動對齊 16 / 32 步進；已對齊時略過多餘縮放，直接當高保真二採使用），手動寬高上限開放至 `4096`。
 - **圖庫歸檔／時間區間下拉與大圖燈箱無段縮放**：圖庫頂欄新增歸檔下拉（預設 `Newest（全部）`，支援 `Anima` / `Krea 2` / `MOSS` / `放大後成圖`）與時間區間下拉（`全部時間` / `今天` / `最近 7 天` / `最近 30 天` / `最近 3 個月` / `本月` / `自訂時間區間…`），可與 `★ 收藏` 自由疊加且保持原預覽網格與燈箱不變；燈箱支援滑鼠滾輪以游標為中心 `1×～8×` 縮放、左鍵拖曳平移、雙擊 `1× / 2×` 切換、點擊右下倍率角標或按 `0` 一鍵復位。
@@ -102,6 +102,7 @@ cargo test --test golden_graphs
 
 | 版本 | 日期 | 摘要 |
 |---|---|---|
+| **v1.2.3** | 2026-12-30 | 升級放大流水線為固定順序 **1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大**（5 項任意開關、SAM 未偵測到目標自動略過接力下一步）；修復 SAM 3 整圖壓縮導致挖空雙眼問題（改為先局部裁切再分割 + 掃描線填洞 + 眼區覆蓋校驗與橢圓臉框兜底、限制過度 `lanczos` 虛拉、保障 Krea 2 Turbo 低重繪有效步數）；1.1 修臉與 1.2 修手統一採用通用局部精修提示詞（全入口共用）；同步收錄隨機頁 MOSS Editorial 外掛、原生 `/api/image/{id}/reveal`（支援 `_trash` 回收區定位）與模型預設參數優化。 |
 | **v1.2.2** | 2026-12-28 | 將 MOSS-T.A.R.D 5,002 畫師填寫框全面推廣套用至**所有 MOSS 模型**（含 `OneObsession`、`MOSS-Image-Base Turbo`、`moss_image_sft` 與 MOSS 工作流組），全線隱藏 MOSS 片段庫；切換原生 `MossTard` 與其他 MOSS 時自動在預設推薦強度 `1.0 ↔ 1.5` 間切換；後端自動復用本機 `engrams_only` 或 `MossTard` 權重作為 `external_table` 為非 MossTard 模型無縫外掛 `MossTardPromptEncode`／`MossTardApplyConditioning`（留空時維持 100% 原生 MOSS 節點圖）。 |
 | **v1.2.1** | 2026-12-28 | 完整適配畫師版 MOSS（MOSS-T.A.R.D v1.0 / 5,002 Artists）：選中 `MossTard` 模型時自動隱藏生成頁「片段庫」並原位切換為專屬「畫師填寫框」（內建 5,002 畫師離線模糊／別名自動補全、`concat`/`blend` 混搭模式與強度控制、表單獨立記憶及讀圖回填）；後端 `graphs.rs` 自動改走 `MossTardLoader` 與 `MossTardPromptEncode`（與版面框 JSON Layout 零衝突，負向保持原始 CLIP 不誤觸發畫師）。 |
 | **v1.2.0** | 2026-12-26 | 完整適配 MOSS-Image-Base Turbo v1/v1.1（前後端取樣與步數參數同步）並精簡移除非 Turbo MOSS 快速、去色帶與 MOSS 構圖控制 UI；實作 LoRA 卡匣 Pointer Events 拖曳調整先後順序；實作圖庫全鏈路即時重新整理（後端 `gallery` 廣播＋`output` 目錄輕量增量巡檢＋前端零閃爍差量同步）；支援自動同步並引用 LoRA 管理器 `usage_tips` 預設強度參數；調整 3 階段放大順序為「模型 → N 卡 → SAM」、移除批量每行一句並修正模型切換預設提示詞污染。 |

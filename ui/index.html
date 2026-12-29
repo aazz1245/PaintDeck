@@ -407,13 +407,27 @@
 
     <section class="group" id="upscaleBox" hidden>
       <span class="lbl" data-silk="UPSCALE">放大流水線</span>
-      <div class="muted sm">固定順序：1. 模型放大 → 2. N 卡放大 → 3. SAM 修臉（可任意開關）</div>
-      <label class="check"><input type="checkbox" id="upModelOn" checked> <b>1. 模型放大</b></label>
+      <div class="muted sm">固定順序：1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大（可任意開關）</div>
+      <label class="check"><input type="checkbox" id="upSamOn"> <b>1.1 SAM 修臉</b><small class="muted">（SAM3 偵測臉部重畫）</small></label>
+      <div id="upSamRow" hidden>
+        <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修臉重繪幅度"></div>
+        <div><span class="sub">修臉通用提示詞<small class="muted">（全修臉入口共用；留空自動使用預設通用詞）</small></span><input type="text" id="upSamPrompt" value="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face" placeholder="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="upSamHandOn"> <b>1.2 SAM 修手</b><small class="muted">（SAM3 偵測手部重畫）</small></label>
+      <div id="upSamHandRow" hidden>
+        <div><span class="fader-row"><span class="name">修手重繪幅度</span><output id="upSamHandDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamHandDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修手重繪幅度"></div>
+        <div><span class="sub">修手通用提示詞<small class="muted">（全修手入口共用；留空自動使用預設通用詞）</small></span><input type="text" id="upSamHandPrompt" value="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers" placeholder="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers"></div>
+      </div>
+      <label class="check" id="upRefineWrap"><input type="checkbox" id="upRefine"> <b>2. AI 精修細節</b><small class="muted">（整圖 AI 擴散重繪，自動沿用原圖模型與提示詞）</small></label>
+      <div id="upRefineRow" hidden>
+        <div><span class="fader-row"><span class="name">精修幅度</span><output id="upDenoiseOut" class="vfd">0.3</output></span><input type="range" id="upDenoise" min="0.1" max="0.6" step="0.05" value="0.3" aria-label="精修幅度"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="upModelOn" checked> <b>3. 模型放大</b></label>
       <div class="grid2" id="upModelRow">
         <div><span class="sub">放大模型</span><select id="upModel"></select></div>
         <div><span class="sub">倍率</span><select id="upScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
       </div>
-      <label class="check"><input type="checkbox" id="upNvOn"> <b>2. N 卡放大</b><small class="muted">（RTX VSR Pro + DLSS5 風格）</small></label>
+      <label class="check"><input type="checkbox" id="upNvOn"> <b>4. N 卡放大</b><small class="muted">（RTX VSR Pro + DLSS5 風格）</small></label>
       <div id="upNvRow" hidden>
         <div class="grid2">
           <div><span class="sub">N 卡倍率</span><select id="upNvScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
@@ -426,14 +440,6 @@
           <div><span class="fader-row"><span class="name">局部色調</span><output id="upNvLocalToneOut" class="vfd">1</output></span><input type="range" id="upNvLocalTone" min="0" max="1" step="0.05" value="1" aria-label="局部色調"></div>
           <div><span class="fader-row"><span class="name">局部結構</span><output id="upNvLocalStructOut" class="vfd">1</output></span><input type="range" id="upNvLocalStruct" min="0" max="1" step="0.05" value="1" aria-label="局部結構"></div>
         </div>
-      </div>
-      <label class="check"><input type="checkbox" id="upSamOn"> <b>3. SAM 修臉</b><small class="muted">（SAM3 偵測臉部重畫）</small></label>
-      <div id="upSamRow" hidden>
-        <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修臉重繪幅度"></div>
-      </div>
-      <label class="check" id="upRefineWrap" hidden><input type="checkbox" id="upRefine"> 放大後用 AI 精修細節（較慢，倍率 2 以下建議）</label>
-      <div id="upRefineRow" hidden>
-        <div><span class="fader-row"><span class="name">精修幅度</span><output id="upDenoiseOut" class="vfd"></output></span><input type="range" id="upDenoise" min="0.1" max="0.6" step="0.05" aria-label="精修幅度"></div>
       </div>
     </section>
 
@@ -704,6 +710,7 @@
         <div class="piano row" id="tlEngineTabs" role="tablist" aria-label="隨機引擎">
           <button data-eng="anima" class="on" type="button" role="tab" aria-selected="true">Anima 隨機</button>
           <button data-eng="krea2" type="button" role="tab" aria-selected="false">Krea 2 隨機</button>
+          <button data-eng="moss" type="button" role="tab" aria-selected="false">MOSS 隨機</button>
         </div>
         <span class="grow"></span>
         <label class="check inline" title="在原生面板中按隨機／組裝後自動同步到右側提示詞框"><input type="checkbox" id="tlAutoSync" checked> 自動填入</label>
@@ -715,6 +722,7 @@
       <div class="tlp-host-wrap">
         <iframe id="tlWardrobeFrame" class="tlp-frame" src="about:blank" title="Comfyui-Anima-Wardrobe-V6"></iframe>
         <iframe id="tlK2edFrame" class="tlp-frame" src="about:blank" title="Comfyui-K2-Editorial" hidden></iframe>
+        <iframe id="tlMossedFrame" class="tlp-frame" src="about:blank" title="Comfyui-MOSS-Editorial" hidden></iframe>
         <div id="tlPluginFallback" class="tlp-fallback" hidden></div>
       </div>
     </section>
@@ -1969,7 +1977,7 @@
     <span class="st-ram">記憶體 <span class="a" id="ramText">—</span></span><span class="sep"></span>
     <span class="st-disk"><span class="a" id="diskText">—</span></span><span class="sep"></span>
     <span class="st-pe" id="peText">AI 改寫 待機</span>
-    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.2</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
+    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.3</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
   </footer>
 </div>
 
