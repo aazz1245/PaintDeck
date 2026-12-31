@@ -28,3 +28,8 @@ settings.json
 
 # 腦力激盪的網頁草圖（superpowers 視覺助手）
 .superpowers/
+
+# Colab 本機代理橋執行期狀態與日誌（含臨時 Token）
+.colab_bridge*
+tools/colab/.colab_bridge*
+

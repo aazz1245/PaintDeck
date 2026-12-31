@@ -34,6 +34,11 @@
           <button type="button" role="radio" data-t="light" aria-checked="false">淺</button><button type="button" role="radio" data-t="auto" aria-checked="true">自動</button><button type="button" role="radio" data-t="dark" aria-checked="false">深</button>
         </div></div>
       <button class="minikey" id="soundBtn" type="button" data-ic="spk" aria-pressed="true" title="按鍵音效" aria-label="按鍵音效"></button>
+      <div class="gpu-route-seg" id="gpuRouteSeg" role="group" aria-label="繪匣算力切換">
+        <button type="button" id="gpuRouteLocal" class="on" aria-pressed="true" title="切換繪匣預設使用本機 RTX 4070">4070</button>
+        <button type="button" id="gpuRouteColab" aria-pressed="false" title="切換繪匣 MOSS / Krea 2 使用雲端 Colab L4">L4</button>
+      </div>
+      <button class="chip-status colab" id="colabBtn" type="button" title="Colab L4 雲端算力控制台：一鍵連線、開啟 ComfyUI 原生畫布、監控顯存與遠端關機"><span class="led"></span><span class="t">Colab</span><span class="st" id="colabState">已關機</span></button>
       <div class="ai-slot">
         <button class="chip-status ai" id="aiBtn" type="button" title="AI MCP：讓 Claude、Codex、Cursor 這類 AI 直接操作生圖站"><span class="led"></span><span class="t">AI MCP</span><span class="st" id="aiState">未接上</span></button>
       </div>
@@ -1977,7 +1982,7 @@
     <span class="st-ram">記憶體 <span class="a" id="ramText">—</span></span><span class="sep"></span>
     <span class="st-disk"><span class="a" id="diskText">—</span></span><span class="sep"></span>
     <span class="st-pe" id="peText">AI 改寫 待機</span>
-    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.3</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
+    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.4</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
   </footer>
 </div>
 
@@ -2871,6 +2876,77 @@
       <div class="row gap">
         <button class="akey sm" data-close type="button">取消</button>
         <button class="akey sm go" id="booruSettingsSaveBtn" type="button">保存更改</button>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- 內建 Colab L4 雲端算力控制台彈窗（colab.js） -->
+<div class="modal" id="colabDlg" hidden>
+  <div class="dialog wide colab-dlg">
+    <div class="row between">
+      <b>⚡ Colab L4 雲端算力控制台</b>
+      <div class="row gap">
+        <span class="colab-pill" id="colabDlgStatus">⚪ 預設關機（0 扣點）· 使用本機 RTX 4070</span>
+        <button class="minikey" type="button" data-close aria-label="關閉">×</button>
+      </div>
+    </div>
+
+    <div class="colab-sec">
+      <div class="row between wrap gap">
+        <div>
+          <div class="colab-sec-t">1. 算力熱切換（不關機隨時切）</div>
+          <div class="muted sm">切回本機 4070 時仍保留 Colab 連線不斷開；生成頁「送到」下拉亦可單張臨時指定。</div>
+        </div>
+        <div class="gpu-route-seg lg" role="group" aria-label="算力切換">
+          <button type="button" id="colabRouteLocal" class="on" aria-pressed="true">🖥️ 本機 RTX 4070</button>
+          <button type="button" id="colabRouteColab" aria-pressed="false">☁️ 雲端 Colab L4</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="colab-sec">
+      <div class="row between wrap gap">
+        <div class="colab-sec-t">2. 開機與一鍵連線（冷熱分離極速版）</div>
+        <div class="row gap">
+          <button class="akey sm" id="colabOpenNotebook" type="button">🚀 打開 Colab L4 筆記本</button>
+          <button class="akey sm go" id="colabOpenComfy" type="button" disabled>🎨 開啟 ComfyUI 原生畫布</button>
+        </div>
+      </div>
+      <div class="muted sm" style="margin:6px 0 8px;">在 Colab 頁面按 <b>Ctrl + F9</b>（預設僅載入 MossTard + Krea2 Turbo），複製 Cell 5 輸出的整行命令或 URL/Token 貼在下方：</div>
+      <textarea id="colabPaste" rows="2" placeholder='貼上整行 pwsh ... -Url "https://xxx.trycloudflare.com" -Token "pd_colab_xxx"，或 URL 與 TOKEN'></textarea>
+      <div class="row gap wrap" style="margin-top:8px;">
+        <button class="akey sm go" id="colabConnectBtn" type="button">🔌 一鍵連線 Colab L4</button>
+        <button class="akey sm" id="colabRefreshBtn" type="button">🔄 刷新狀態</button>
+        <button class="akey sm warn" id="colabFreeBtn" type="button" disabled>🧹 釋放 L4 顯存</button>
+        <button class="akey sm colab-danger" id="colabShutdownBtn" type="button" disabled style="margin-left:auto;">🛑 一鍵遠端關機停扣</button>
+      </div>
+      <pre class="colab-log" id="colabLog" hidden></pre>
+    </div>
+
+    <div class="colab-sec">
+      <div class="colab-sec-t">3. L4 即時狀態與 Drive 資產按需熱裝</div>
+      <div class="colab-metrics">
+        <div class="colab-m"><span class="muted sm">L4 顯存占用</span><b id="colabVram">-- / -- GB</b><div class="bar"><div id="colabVramBar"></div></div></div>
+        <div class="colab-m"><span class="muted sm">GPU 利用率 / 佇列</span><b id="colabQueue">已關機</b></div>
+        <div class="colab-m"><span class="muted sm">閒置自動關機倒數</span><b id="colabIdle">0 扣點</b></div>
+      </div>
+      <div class="colab-assets">
+        <div>
+          <div class="muted sm"><b>已熱裝到本地 SSD 的底模</b></div>
+          <div class="colab-tags" id="colabStagedUnets"><span class="muted sm">未連線</span></div>
+          <div class="row gap" style="margin-top:6px;">
+            <select id="colabSelUnet" class="grow"><option value="">選擇 Drive 底模提前預裝…</option></select>
+            <button class="akey sm" id="colabStageUnetBtn" type="button" disabled>⚡ 預裝</button>
+          </div>
+        </div>
+        <div>
+          <div class="muted sm"><b>已熱裝到本地 SSD 的 LoRA</b>（生圖自動熱裝）</div>
+          <div class="colab-tags" id="colabStagedLoras"><span class="muted sm">未連線</span></div>
+          <div class="row gap" style="margin-top:6px;">
+            <select id="colabSelLora" class="grow"><option value="">選擇 Drive LoRA 提前預裝…</option></select>
+            <button class="akey sm" id="colabStageLoraBtn" type="button" disabled>⚡ 預裝</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

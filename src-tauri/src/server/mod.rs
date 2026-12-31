@@ -9,6 +9,7 @@ mod api_assets;
 mod api_charsheet;
 mod api_bundle;
 mod api_cloud;
+mod api_colab;
 mod api_colorbook;
 mod api_comic;
 mod api_director;
@@ -627,6 +628,14 @@ pub fn router(app: Shared) -> Router {
         .route("/api/llm/routes", post(api_llm::routes_save))
         .route("/api/nodes", get(api_nodes::overview).post(api_nodes::save))
         .route("/api/nodes/test", post(api_nodes::test))
+        // 內建 Colab L4 控制台與本機 4070 / 雲端 L4 算力熱切換（api_colab.rs）
+        .route("/api/colab/status", get(api_colab::status))
+        .route("/api/colab/connect", post(api_colab::connect))
+        .route("/api/colab/route", post(api_colab::route))
+        .route("/api/colab/free", post(api_colab::free_vram))
+        .route("/api/colab/stage", post(api_colab::stage))
+        .route("/api/colab/shutdown", post(api_colab::shutdown))
+        .route("/api/colab/open", post(api_colab::open_external))
         // H3 影片台（導演頁的「H3 影片」分頁）
         .route("/api/h3/info", get(api_h3::info))
         // 素材用 base64 包在 JSON 裡送（影片 15 秒以內、網頁擋 150MB 的檔，base64 多三分之一）：放寬全站 64MB 的限制。再大要改成串流上傳（大 JSON 很吃記憶體）

@@ -1877,3 +1877,163 @@ html.app .ba-theme .unit-head {
     color: #ffffff;
   }
 }
+
+
+/* ---------- 16. 內建 Colab L4 控制台 & 4070 / L4 算力熱切換（BA 風格，零紫色） ---------- */
+.ba-theme .gpu-route-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #b9d4ea;
+  box-shadow: 0 2px 6px rgba(45, 76, 114, 0.08);
+}
+.ba-theme .gpu-route-seg button {
+  border: 0;
+  background: transparent;
+  color: #46617d;
+  font: 800 11.5px/1 var(--f-data);
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.ba-theme .gpu-route-seg.lg button {
+  font-size: 13px;
+  padding: 7px 13px;
+}
+.ba-theme .gpu-route-seg button:hover {
+  color: #12406c;
+  background: rgba(53, 184, 238, 0.14);
+}
+.ba-theme .gpu-route-seg button.on {
+  background: #1b365d;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(27, 54, 93, 0.28);
+}
+.ba-theme .gpu-route-seg button#gpuRouteColab.on,
+.ba-theme .gpu-route-seg button#colabRouteColab.on {
+  background: #1898d8;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(24, 152, 216, 0.35);
+}
+.ba-theme #colabBtn.on .led {
+  background: #23b870;
+  box-shadow: 0 0 7px rgba(35, 184, 112, 0.8);
+}
+.ba-theme .colab-dlg {
+  max-width: 780px;
+  width: min(94vw, 780px);
+}
+.ba-theme .colab-pill {
+  font: 700 12px/1.2 var(--f-ui);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(215, 231, 245, 0.7);
+  color: #3e5773;
+  border: 1px solid #bfd7eb;
+}
+.ba-theme .colab-pill.on {
+  background: rgba(35, 184, 112, 0.14);
+  color: #137947;
+  border-color: rgba(35, 184, 112, 0.45);
+}
+.ba-theme .colab-sec {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--case);
+  border: 1px solid var(--ba-line);
+}
+.ba-theme .colab-sec-t {
+  font: 800 13.5px/1.3 var(--f-ui);
+  color: var(--label);
+  padding-left: 8px;
+  border-left: 3px solid #72daff;
+}
+.ba-theme .colab-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.ba-theme .colab-m {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(236, 245, 253, 0.65);
+  border: 1px solid var(--ba-line);
+}
+.ba-theme .colab-m b {
+  font: 800 14px/1.2 var(--f-data);
+  color: var(--label);
+}
+.ba-theme .colab-assets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.ba-theme .colab-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+.ba-theme .colab-tag {
+  font: 700 11.5px/1.2 var(--f-data);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(53, 184, 238, 0.14);
+  color: #105d88;
+  border: 1px solid rgba(53, 184, 238, 0.42);
+}
+.ba-theme .colab-tag.lora {
+  background: rgba(35, 184, 112, 0.12);
+  color: #156e43;
+  border-color: rgba(35, 184, 112, 0.36);
+}
+.ba-theme .colab-log {
+  margin: 8px 0 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #132236;
+  color: #dbeafe;
+  font: 500 12px/1.45 Consolas, monospace;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.ba-theme .akey.colab-danger {
+  background: #ffffff;
+  color: var(--ba-danger-ink, #c63838);
+  border: 1.5px solid var(--ba-danger-line, #d94646);
+}
+.ba-theme .akey.colab-danger:hover:not(:disabled) {
+  background: rgba(217, 70, 70, 0.1);
+}
+:root[data-theme="dark"] .ba-theme .gpu-route-seg {
+  background: rgba(20, 34, 52, 0.94);
+  border-color: #2f5175;
+}
+:root[data-theme="dark"] .ba-theme .gpu-route-seg button { color: #a7c5e2; }
+:root[data-theme="dark"] .ba-theme .colab-m { background: rgba(18, 32, 50, 0.72); }
+:root[data-theme="dark"] .ba-theme .colab-pill { background: rgba(28, 49, 74, 0.85); color: #cde2f7; border-color: #35587c; }
+:root[data-theme="dark"] .ba-theme .colab-tag { color: #8cdbff; }
+:root[data-theme="dark"] .ba-theme .colab-tag.lora { color: #7ee3ae; }
+:root[data-theme="dark"] .ba-theme .akey.colab-danger { background: rgba(30, 20, 24, 0.9); color: #ff8080; border-color: #e05252; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ba-theme .gpu-route-seg { background: rgba(20, 34, 52, 0.94); border-color: #2f5175; }
+  :root:not([data-theme="light"]) .ba-theme .gpu-route-seg button { color: #a7c5e2; }
+  :root:not([data-theme="light"]) .ba-theme .colab-m { background: rgba(18, 32, 50, 0.72); }
+  :root:not([data-theme="light"]) .ba-theme .colab-pill { background: rgba(28, 49, 74, 0.85); color: #cde2f7; border-color: #35587c; }
+  :root:not([data-theme="light"]) .ba-theme .colab-tag { color: #8cdbff; }
+  :root:not([data-theme="light"]) .ba-theme .colab-tag.lora { color: #7ee3ae; }
+  :root:not([data-theme="light"]) .ba-theme .akey.colab-danger { background: rgba(30, 20, 24, 0.9); color: #ff8080; border-color: #e05252; }
+}
