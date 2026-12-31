@@ -1,5 +1,5 @@
 // 圖庫：翻頁檢視（每頁 10／30／50／100 張）、篩選搜尋、多選批次（收藏、回收區、匯出 zip、比較）、回收區、燈箱（含參數、動作、快捷鍵）、從圖庫挑圖
-import { $, $$, el, api, toast, debounce, openModal, closeModal, modeName, store, copyText, typing, isVideo, IMAGE_ONLY_ACTS, VIDEO_ONLY_ACTS, fmtSecs } from "./util.js";
+import { $, $$, el, api, toast, debounce, openModal, closeModal, modeName, store, copyText, typing, isVideo, IMAGE_ONLY_ACTS, VIDEO_ONLY_ACTS, fmtSecs, formatUpscaleModel, formatUpscaleSummary } from "./util.js";
 import { app } from "./state.js";
 
 let items = [], total = 0, loaded = false, reqSeq = 0;
@@ -819,9 +819,13 @@ async function copyMeta(rec, all) {
   try {
     const full = await api(`/api/image/${rec.id}`);
     const p = full.params || {};
+    const isUp = full.mode === "upscale";
+    const pureUp = isUp && !p.upscale?.refine;
     const text = all ? JSON.stringify({ prompt: full.prompt, negative: full.negative, seed: full.seed, idea: p.idea || full.idea || undefined,
-      model: p.model, steps: p.steps, cfg: p.cfg, sampler: p.sampler, scheduler: p.scheduler, width: full.width, height: full.height,
-      loras: p.loras, mode: full.mode, denoise: p.denoise }, null, 1) : full.prompt || "";
+      model: isUp ? formatUpscaleModel(p) : p.model, upscale: isUp ? p.upscale : undefined,
+      steps: pureUp ? undefined : p.steps, cfg: pureUp ? undefined : p.cfg, sampler: pureUp ? undefined : p.sampler,
+      scheduler: pureUp ? undefined : p.scheduler, width: full.width, height: full.height,
+      loras: pureUp ? undefined : p.loras, mode: full.mode, denoise: p.denoise }, null, 1) : full.prompt || "";
     await copyText(text);
     toast(all ? "已複製全部參數（JSON）" : "已複製提示詞", "ok");
   } catch (e) { toast("複製失敗：" + e.message, "err"); }
@@ -851,6 +855,8 @@ async function renderLb() {
   try { full = await api(`/api/image/${rec.id}`); } catch { m.textContent = "讀不到參數"; return; }
   if (lb.list[lb.i] !== rec) return;
   const p = full.params || {};
+  const isUp = full.mode === "upscale";
+  const pureUp = isUp && !p.upscale?.refine;
   // raw：使用者寫的內容（提示詞、想法），換介面語言也不翻
   const kv = (k, v, raw) => (v === undefined || v === null || v === "" ? null : [el("div", { class: "k" }, k), el("div", { class: "v", translate: raw ? "no" : undefined }, String(v))]);
   m.innerHTML = "";
@@ -859,9 +865,10 @@ async function renderLb() {
     kv(p.pe_prompt && p.pe_prompt.trim() !== (p.prompt || "").trim() ? "提示詞（實際使用，改寫後有手動修改）" : "提示詞", full.prompt, true),
     kv("AI 改寫結果", p.pe_prompt && p.pe_prompt.trim() !== (p.prompt || "").trim() ? p.pe_prompt : null, true),
     kv("負面提示詞", full.negative, true), kv("種子", full.seed),
-    kv("模型", p.model ? p.model.replace(/\.safetensors$/, "") + (p.turbo_lora ? " + " + (p.turbo_lora === true ? "Turbo LoRA" : String(p.turbo_lora).replace(/\.safetensors$/, "")) : "") : null),
-    kv("取樣", p.steps ? `${p.steps} 步・CFG ${p.cfg}・${p.sampler || ""} / ${p.scheduler || ""}` : null),
-    kv("LoRA", (p.loras || []).map((l) => `${l.name.replace(/\.safetensors$/, "")}（${l.strength}）`).join("\n")),
+    kv("模型", isUp ? formatUpscaleModel(p) : (p.model ? p.model.replace(/\.safetensors$/, "") + (p.turbo_lora ? " + " + (p.turbo_lora === true ? "Turbo LoRA" : String(p.turbo_lora).replace(/\.safetensors$/, "")) : "") : null)),
+    kv("放大", isUp ? formatUpscaleSummary(p) : null),
+    kv("取樣", !pureUp && p.steps ? `${p.steps} 步・CFG ${p.cfg}・${p.sampler || ""} / ${p.scheduler || ""}` : null),
+    kv("LoRA", !pureUp ? (p.loras || []).map((l) => `${l.name.replace(/\.safetensors$/, "")}（${l.strength}）`).join("\n") : null),
     kv("重繪幅度", p.denoise), kv("高解析修復", p.hires?.enabled ? `×${p.hires.scale}・幅度 ${p.hires.denoise}` : null),
     kv("構圖控制", p.control?.enabled ? `${p.control.type}・強度 ${p.control.strength}` : null),
     kv("花費時間", full.gen_seconds != null ? `${fmtSecs(full.gen_seconds)}（從開始畫到存進圖庫，排隊不算）` : null),
@@ -918,9 +925,16 @@ async function loadCmp() {
   box.textContent = "比對參數中…";
   try {
     const [a, b] = await Promise.all([api(`/api/image/${cmp.a.id}`), api(`/api/image/${cmp.b.id}`)]);
-    const pick = (r) => ({ 提示詞: r.prompt, 負面提示詞: r.negative, 種子: r.seed, 模型: r.params?.model?.replace(/\.safetensors$/, ""),
-      步數: r.params?.steps, CFG: r.params?.cfg, 取樣器: r.params?.sampler, 排程: r.params?.scheduler, 尺寸: `${r.width}×${r.height}`,
-      LoRA: (r.params?.loras || []).map((l) => `${l.name.replace(/\.safetensors$/, "")} ${l.strength}`).join("、") || "（沒用）", 重繪幅度: r.params?.denoise });
+    const pick = (r) => {
+      const isUp = r.mode === "upscale";
+      const pureUp = isUp && !r.params?.upscale?.refine;
+      return { 提示詞: r.prompt, 負面提示詞: r.negative, 種子: r.seed,
+        模型: isUp ? formatUpscaleModel(r.params) : r.params?.model?.replace(/\.safetensors$/, ""),
+        步數: pureUp ? "" : r.params?.steps, CFG: pureUp ? "" : r.params?.cfg, 取樣器: pureUp ? "" : r.params?.sampler, 排程: pureUp ? "" : r.params?.scheduler,
+        尺寸: `${r.width}×${r.height}`,
+        LoRA: pureUp ? "（沒用）" : (r.params?.loras || []).map((l) => `${l.name.replace(/\.safetensors$/, "")} ${l.strength}`).join("、") || "（沒用）",
+        重繪幅度: r.params?.denoise };
+    };
     const A = pick(a), B = pick(b);
     const rows = Object.keys(A).filter((k) => String(A[k] ?? "") !== String(B[k] ?? ""));
     box.innerHTML = "";

@@ -132,3 +132,48 @@ export const isVideo = (rec) => /\.(mp4|webm|mkv)$/i.test(rec?.filename || "");
 // 只有影片才有的動作（拆幀台）
 export const VIDEO_ONLY_ACTS = ["frames"];
 export const IMAGE_ONLY_ACTS = ["reuse", "img2img", "inpaint", "multiref", "upscale", "strip", "sheet", "charsheet", "tagger", "video", "lib", "asset", "lorapreview", "play"];
+
+const stripModelExt = (s) => String(s || "").replace(/\.(safetensors|pth|pt|ckpt)$/i, "");
+
+/** 放大任務實際使用的模型名稱（純放大不誤顯未參與計算的擴散底模） */
+export function formatUpscaleModel(p) {
+  const up = p?.upscale && typeof p.upscale === "object" ? p.upscale : {};
+  const refineOn = !!up.refine;
+  const modelOn = up.model_on !== false;
+  const nvOn = !!up.nv_on;
+  const parts = [];
+  if (refineOn && p?.model) {
+    const turbo = p.turbo_lora ? " + " + (p.turbo_lora === true ? "Turbo LoRA" : stripModelExt(p.turbo_lora)) : "";
+    parts.push(`${stripModelExt(p.model)}${turbo}（AI 精修）`);
+  }
+  if (modelOn) {
+    parts.push(stripModelExt(up.upscaler) || "4x-AnimeSharp");
+  }
+  if (nvOn) {
+    const st = up.nv_style && up.nv_style !== "none" ? ` + ${up.nv_style}` : "";
+    parts.push(`N 卡超分${st}`);
+  }
+  if (parts.length) return parts.join(" + ");
+  return p?.model ? stripModelExt(p.model) : null;
+}
+
+/** 放大流水線各階段參數摘要 */
+export function formatUpscaleSummary(p) {
+  const up = p?.upscale && typeof p.upscale === "object" ? p.upscale : {};
+  const steps = [];
+  if (up.refine) {
+    const d = up.denoise != null ? `幅度 ${up.denoise}` : "";
+    steps.push(d ? `AI 精修（${d}）` : "AI 精修");
+  }
+  if (up.model_on !== false) {
+    const name = stripModelExt(up.upscaler) || "4x-AnimeSharp";
+    const sc = up.scale != null ? `×${up.scale}` : "";
+    steps.push(`模型放大${sc ? " " + sc : ""}（${name}）`);
+  }
+  if (up.nv_on) {
+    const sc = up.nv_scale != null ? `×${up.nv_scale}` : "";
+    const meta = [up.nv_quality || "", up.nv_style && up.nv_style !== "none" ? up.nv_style : ""].filter(Boolean).join("・");
+    steps.push(`N 卡${sc ? " " + sc : ""}${meta ? `（${meta}）` : ""}`);
+  }
+  return steps.length ? steps.join(" → ") : null;
+}

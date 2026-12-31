@@ -1,5 +1,5 @@
 // 任務面板：每個任務的狀態、進度百分比、預估剩餘時間；單獨取消、重試、重用參數；畫好時跳通知、提示音；分頁標題顯示進度
-import { $, el, api, toast, debounce, store, modeName, fmtSecs } from "./util.js";
+import { $, el, api, toast, debounce, store, modeName, fmtSecs, formatUpscaleModel } from "./util.js";
 import { app } from "./state.js";
 import { play } from "./sfx.js";
 import { downloadForJob } from "./diagnostics.js";
@@ -188,10 +188,13 @@ const nodeTag = (j) => jobNodeLabel(j, nodesCache);
 function card(j, qpos) {
   const s = j.summary || {};
   const thumbs = (j.images || []).filter((x) => !x.deleted);
+  const modelText = s.mode === "upscale"
+    ? (formatUpscaleModel(j.params) || "")
+    : (s.model || "").replace(/\.safetensors$/, "");
   const c = el("div", { class: `job ${j.status}`, "data-job": j.id },
     el("div", { class: "job-head" },
       el("span", { class: `badge st-${j.status}` }, STATUS[j.status] + (qpos ? ` 第 ${qpos} 個` : "")),
-      el("span", { class: "muted sm" }, `${modeName[s.mode] || s.mode || ""}・${(s.model || "").replace(/\.safetensors$/, "")}・${s.width || "?"}×${s.height || "?"}`),
+      el("span", { class: "muted sm" }, `${modeName[s.mode] || s.mode || ""}${modelText ? "・" + modelText : ""}・${s.width || "?"}×${s.height || "?"}`),
       nodeTag(j) ? el("span", { class: "nodes-tag" }, nodeTag(j)) : null,
       el("span", { class: "grow" }),
       el("span", { class: "muted sm", title: new Date(j.created * 1000).toLocaleString(document.documentElement.lang) }, timeText(j))),
