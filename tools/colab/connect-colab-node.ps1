@@ -32,10 +32,11 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+$ScriptDir  = $PSScriptRoot -replace '^\\\\\?\\', ''
 $NodeName   = 'Colab L4 GPU'
 $BridgeUrl  = "http://127.0.0.1:$BridgePort"
-$BridgePy   = Join-Path $PSScriptRoot 'colab_local_bridge.py'
-$StateFile  = Join-Path $PSScriptRoot '.colab_bridge_state.json'
+$BridgePy   = Join-Path $ScriptDir 'colab_local_bridge.py'
+$StateFile  = Join-Path $ScriptDir '.colab_bridge_state.json'
 
 function Stop-LocalBridge {
     if (Test-Path -LiteralPath $StateFile) {
@@ -201,8 +202,8 @@ $Token = $Token.Trim()
 Write-Host "🔄 启动本地安全代理桥 ($BridgeUrl -> $Url via $Proxy)..."
 Stop-LocalBridge
 
-$logOut = Join-Path $PSScriptRoot '.colab_bridge.log'
-$logErr = Join-Path $PSScriptRoot '.colab_bridge.err'
+$logOut = Join-Path $ScriptDir '.colab_bridge.log'
+$logErr = Join-Path $ScriptDir '.colab_bridge.err'
 $proc = Start-Process -FilePath $PythonExe -ArgumentList @(
     "`"$BridgePy`"", '--target', "`"$Url`"", '--token', "`"$Token`"", '--port', $BridgePort, '--proxy', "`"$Proxy`""
 ) -WindowStyle Hidden -PassThru -RedirectStandardOutput $logOut -RedirectStandardError $logErr
@@ -211,7 +212,7 @@ $bridgeReady = $false
 for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Milliseconds 300
     if ($proc.HasExited) {
-        $errTxt = if (Test-Path $logErr) { Get-Content $logErr -Raw } else { '' }
+        $errTxt = if (Test-Path -LiteralPath $logErr) { Get-Content -LiteralPath $logErr -Raw } else { '' }
         throw "本地代理桥启动失败：$errTxt"
     }
     try {
