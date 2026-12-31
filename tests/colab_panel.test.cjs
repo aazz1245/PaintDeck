@@ -78,6 +78,8 @@ test("formatColabSummary：在線狀態正確計算顯存百分比、佇列與�
       idle_seconds: 125,
       staged_unets: ["MossTard_v1_int8_convrot.safetensors"],
       staged_loras: [],
+      staging: ["loras/krea2/游戏风格/BArtstyle-KREA2-V2-1024.safetensors"],
+      current_job: { prompt_id: "abc12345", started_at: "21:05:10", elapsed_sec: 32.5 },
       drive_unets: ["MossTard_v1_int8_convrot.safetensors", "krea2_anime_tuned_raw_fp8_scaled.safetensors"],
       drive_loras: ["moss/a.safetensors"],
     },
@@ -86,9 +88,11 @@ test("formatColabSummary：在線狀態正確計算顯存百分比、佇列與�
   assert.equal(s.route, "colab");
   assert.equal(s.vramPct, 50);
   assert.match(s.chipState, /^L4 11\.2\/22\.5G$/);
-  assert.match(s.queueText, /72%.*執行 1 \/ 排隊 2/);
+  assert.match(s.queueText, /72%.*執行 1 \/ 排隊 2.*始於 21:05:10/);
   assert.equal(s.idleText, "剩餘 17分55秒");
   assert.deepEqual(s.stagedUnets, ["MossTard_v1_int8_convrot.safetensors"]);
+  assert.deepEqual(s.staging, ["loras/krea2/游戏风格/BArtstyle-KREA2-V2-1024.safetensors"]);
+  assert.equal(s.currentJob.started_at, "21:05:10");
   assert.equal(s.driveLoras.length, 1);
 });
 
@@ -115,6 +119,7 @@ test("ui/index.html、ui/js/main.js 與 ba-theme.css 完整掛載 Colab 頂欄�
     'id="colabOpenNotebook"',
     'id="colabSelUnet"',
     'id="colabSelLora"',
+    'id="colabStaging"',
   ]) {
     assert.ok(html.includes(id), `index.html 缺少必要掛點: ${id}`);
   }

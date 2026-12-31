@@ -30,16 +30,23 @@ export function formatColabSummary(d) {
     : limMin > 0
       ? `剩餘 ${Math.floor(remSec / 60)}分${remSec % 60}秒`
       : "已關閉";
+  const staging = Array.isArray(c.staging) ? c.staging : [];
+  const stageErrors = c.stage_errors && typeof c.stage_errors === "object" ? c.stage_errors : {};
+  const curJob = c.current_job && typeof c.current_job === "object" ? c.current_job : null;
+  const jobSuffix = curJob?.started_at ? ` · 始於 ${curJob.started_at}` : "";
   return {
     online,
     route,
     chipState: online ? `L4 ${usedGb}/${totGb}G` : "已關機",
     vramText: online ? `${usedGb} / ${totGb} GB (${pct}%)` : "-- / -- GB",
     vramPct: online ? pct : 0,
-    queueText: online ? `${c.gpu_util ?? 0}% · 執行 ${c.queue_running || 0} / 排隊 ${c.queue_pending || 0}` : "已關機",
+    queueText: online ? `${c.gpu_util ?? 0}% · 執行 ${c.queue_running || 0} / 排隊 ${c.queue_pending || 0}${jobSuffix}` : "已關機",
     idleText,
     stagedUnets: Array.isArray(c.staged_unets) ? c.staged_unets : [],
     stagedLoras: Array.isArray(c.staged_loras) ? c.staged_loras : [],
+    staging,
+    stageErrors,
+    currentJob: curJob,
     driveUnets: Array.isArray(c.drive_unets) ? c.drive_unets : [],
     driveLoras: Array.isArray(c.drive_loras) ? c.drive_loras : [],
   };
@@ -138,10 +145,24 @@ function applyUi(d) {
     if (el) el.disabled = !s.online;
   }
 
+  const stBox = $("#colabStaging");
+  if (stBox) {
+    if (s.online && s.staging.length) {
+      const names = s.staging.map((k) => k.replace(/^(diffusion_models|loras)\//, ""));
+      stBox.textContent = `⏳ 正在後台非同步熱裝（共 ${names.length} 項，拷完自動移入已熱裝）：${names.join("、")}`;
+      stBox.hidden = false;
+    } else {
+      stBox.textContent = "";
+      stBox.hidden = true;
+    }
+  }
+
+  const stagingUnets = new Set(s.staging.filter((k) => k.startsWith("diffusion_models/")).map((k) => k.slice("diffusion_models/".length)));
+  const stagingLoras = new Set(s.staging.filter((k) => k.startsWith("loras/")).map((k) => k.slice("loras/".length)));
   renderTags($("#colabStagedUnets"), s.stagedUnets, s.online ? "尚無熱裝底模" : "未連線");
   renderTags($("#colabStagedLoras"), s.stagedLoras, s.online ? "0 支（生圖時自動按需熱裝）" : "未連線", "lora");
-  fillSelect($("#colabSelUnet"), s.driveUnets.filter((x) => !s.stagedUnets.includes(x)), "選擇 Drive 底模提前預裝…");
-  fillSelect($("#colabSelLora"), s.driveLoras.filter((x) => !s.stagedLoras.includes(x)), "選擇 Drive LoRA 提前預裝…");
+  fillSelect($("#colabSelUnet"), s.driveUnets.filter((x) => !s.stagedUnets.includes(x) && !stagingUnets.has(x)), "選擇 Drive 底模提前預裝…");
+  fillSelect($("#colabSelLora"), s.driveLoras.filter((x) => !s.stagedLoras.includes(x) && !stagingLoras.has(x)), "選擇 Drive LoRA 提前預裝…");
 }
 
 export async function refresh(silent = true) {
@@ -240,11 +261,21 @@ async function doStage(category, selId) {
     toast("請先從下拉選單選擇要預裝的模型或 LoRA", "warn");
     return;
   }
-  setLog(`⚡ 正在從 5TB Google Drive 熱裝 ${val} 到 Colab SSD…`);
+  setLog(`⚡ 正在提交後台熱裝任務：${val}…`);
   try {
     const r = await api("/api/colab/stage", { method: "POST", json: { category, rel_path: val } });
-    setLog("✅ 熱裝完成：" + JSON.stringify(r.results || r));
-    toast(`已熱裝 ${val}`, "ok");
+    if (r.async) {
+      if ((r.already_staged || []).length) {
+        setLog(`✅ ${val} 已在 Colab SSD 中就緒`);
+        toast(`${val} 已就緒`, "ok");
+      } else {
+        setLog(`⏳ 已加入 Colab 後台非同步熱裝佇列（不阻塞、不超時）：${val}，完成後自動移入已熱裝列表`);
+        toast(`已開始後台熱裝 ${val}`, "ok");
+      }
+    } else {
+      setLog("✅ 熱裝完成：" + JSON.stringify(r.results || r));
+      toast(`已熱裝 ${val}`, "ok");
+    }
     await refresh(true);
   } catch (e) {
     setLog("❌ 熱裝失敗：" + e.message);

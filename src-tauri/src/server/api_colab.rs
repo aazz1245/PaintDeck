@@ -26,6 +26,17 @@ fn local_http(timeout_secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("建立 HTTP client 失敗：{e}"))
 }
 
+fn strip_win_verbatim(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
 fn find_connect_script(app: &Shared) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = vec![];
     if let Some(p) = app.paths.web.parent() {
@@ -39,7 +50,7 @@ fn find_connect_script(app: &Shared) -> Result<PathBuf, String> {
     }
     for c in &candidates {
         if c.is_file() {
-            return Ok(c.clone());
+            return Ok(strip_win_verbatim(c.clone()));
         }
     }
     Err("找不到 tools\\colab\\connect-colab-node.ps1，請確認 Colab 工具檔存在。".into())
@@ -265,7 +276,9 @@ pub async fn stage(Body(b): Body) -> ApiResult {
     if !matches!(cat, "diffusion_models" | "loras") || rel.is_empty() {
         return Err(bad("參數錯誤：需要有效的 category 與 rel_path"));
     }
-    let http = local_http(300).map_err(bad)?;
+    // 新版 Colab Cell 5 改為非同步後台佇列，0.1 秒內立即回傳 HTTP 202（徹底避免 Cloudflare 100s HTTP 524）；
+    // 保留 25 秒逾時兼容舊版快速小檔回應。
+    let http = local_http(25).map_err(bad)?;
     let r = http
         .post(format!("{BRIDGE_URL}/_colab/stage"))
         .json(&json!({ cat: [rel] }))

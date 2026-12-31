@@ -148,87 +148,87 @@ def is_valid_safetensors(path: Path, expected_bytes: int | None) -> bool:
     return True
 
 drive_items = [it for it in MANIFEST["items"] if it["source"] in ("civitai", "local_manual")]
-missing_civitai = []
-missing_manual = []
-
-for it in drive_items:
-    dest = Path(DRIVE_BASE_DIR) / "models" / it["category"] / it["rel_path"]
-    if not is_valid_safetensors(dest, it.get("expected_bytes")):
-        if it["source"] == "civitai":
-            missing_civitai.append((it, dest))
-        else:
-            missing_manual.append((it, dest))
-
-print(f"📊 Drive 资产体检: 需同步 Civitai 文件 {{len(missing_civitai)}} 个，纯本地手工文件缺失 {{len(missing_manual)}} 个")
 
 if SYNC_MODE == "skip":
-    print("⏭️ 已设为 skip，跳过同步（直接使用 Drive 中已有 50 GB 资产）。")
-elif SYNC_MODE == "auto" and not missing_civitai:
-    print("✅ Drive 中全部 Civitai 资产已完整就绪，自动跳过下载！")
+    print("⏭️ 已设为 skip，秒速跳过 Drive 文件巡检（直接使用已有 50 GB 资产）。")
 else:
-    if SYNC_MODE == "force":
-        missing_civitai = [
-            (it, Path(DRIVE_BASE_DIR) / "models" / it["category"] / it["rel_path"])
-            for it in drive_items if it["source"] == "civitai"
-        ]
-    civitai_key = ""
-    try:
-        from google.colab import userdata
-        civitai_key = (userdata.get("CIVITAI_API_KEY") or "").strip()
-        if civitai_key:
-            print("🔑 已从 Colab Secrets 读取 CIVITAI_API_KEY")
-    except Exception:
-        pass
-    if not civitai_key:
-        from getpass import getpass
-        civitai_key = getpass("请输入 Civitai API Key（可留空回车）: ").strip()
-
-    def build_urls(item):
-        urls = []
-        for u in (item.get("url"), item.get("fallback_url")):
-            if u and u not in urls:
-                urls.append(u)
-        return urls
-
-    def download_one(item, dest: Path):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        last_err = "unknown"
-        for base_url in build_urls(item):
-            url = base_url
-            if civitai_key:
-                sep = "&" if "?" in url else "?"
-                url = f"{{url}}{{sep}}token={{civitai_key}}"
-            cmd = [
-                "curl", "-fSL", "--retry", "3", "--retry-delay", "3",
-                "--connect-timeout", "20", "-C", "-",
-                "-A", "Mozilla/5.0",
-                "-o", str(tmp), url
-            ]
-            if civitai_key:
-                cmd.extend(["-H", f"Authorization: Bearer {{civitai_key}}"])
-            r = subprocess.run(cmd, capture_output=True, text=True)
-            if r.returncode == 0 and is_valid_safetensors(tmp, item.get("expected_bytes")):
-                tmp.replace(dest)
-                return True, f"✅ {{item['category']}}/{{item['rel_path']}} ({{dest.stat().st_size/(1024**2):.1f}} MB)"
+    missing_civitai = []
+    missing_manual = []
+    for it in drive_items:
+        dest = Path(DRIVE_BASE_DIR) / "models" / it["category"] / it["rel_path"]
+        if not is_valid_safetensors(dest, it.get("expected_bytes")):
+            if it["source"] == "civitai":
+                missing_civitai.append((it, dest))
             else:
-                last_err = (r.stderr or "校验失败").strip().splitlines()[-1] if r.stderr else "校验失败"
-                if tmp.exists():
-                    tmp.unlink()
-        return False, f"❌ {{item['category']}}/{{item['rel_path']}} -> {{last_err}}"
+                missing_manual.append((it, dest))
+    print(f"📊 Drive 资产体检: 需同步 Civitai 文件 {{len(missing_civitai)}} 个，纯本地手工文件缺失 {{len(missing_manual)}} 个")
 
-    failed = []
-    with ThreadPoolExecutor(max_workers=SYNC_WORKERS) as ex:
-        futs = {{ex.submit(download_one, it, dst): (it, dst) for it, dst in missing_civitai}}
-        for fut in as_completed(futs):
-            ok, msg = fut.result()
-            print(msg)
-            if not ok:
-                failed.append(futs[fut])
-    if failed:
-        print(f"\\n⚠️ 有 {{len(failed)}} 个文件下载失败：")
-        for it, dst in failed:
-            print(f"   - {{dst}}")
+    if SYNC_MODE == "auto" and not missing_civitai:
+        print("✅ Drive 中全部 Civitai 资产已完整就绪，自动跳过下载！")
+    else:
+        if SYNC_MODE == "force":
+            missing_civitai = [
+                (it, Path(DRIVE_BASE_DIR) / "models" / it["category"] / it["rel_path"])
+                for it in drive_items if it["source"] == "civitai"
+            ]
+        civitai_key = ""
+        try:
+            from google.colab import userdata
+            civitai_key = (userdata.get("CIVITAI_API_KEY") or "").strip()
+            if civitai_key:
+                print("🔑 已从 Colab Secrets 读取 CIVITAI_API_KEY")
+        except Exception:
+            pass
+        if not civitai_key:
+            from getpass import getpass
+            civitai_key = getpass("请输入 Civitai API Key（可留空回车）: ").strip()
+
+        def build_urls(item):
+            urls = []
+            for u in (item.get("url"), item.get("fallback_url")):
+                if u and u not in urls:
+                    urls.append(u)
+            return urls
+
+        def download_one(item, dest: Path):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            last_err = "unknown"
+            for base_url in build_urls(item):
+                url = base_url
+                if civitai_key:
+                    sep = "&" if "?" in url else "?"
+                    url = f"{{url}}{{sep}}token={{civitai_key}}"
+                cmd = [
+                    "curl", "-fSL", "--retry", "3", "--retry-delay", "3",
+                    "--connect-timeout", "20", "-C", "-",
+                    "-A", "Mozilla/5.0",
+                    "-o", str(tmp), url
+                ]
+                if civitai_key:
+                    cmd.extend(["-H", f"Authorization: Bearer {{civitai_key}}"])
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode == 0 and is_valid_safetensors(tmp, item.get("expected_bytes")):
+                    tmp.replace(dest)
+                    return True, f"✅ {{item['category']}}/{{item['rel_path']}} ({{dest.stat().st_size/(1024**2):.1f}} MB)"
+                else:
+                    last_err = (r.stderr or "校验失败").strip().splitlines()[-1] if r.stderr else "校验失败"
+                    if tmp.exists():
+                        tmp.unlink()
+            return False, f"❌ {{item['category']}}/{{item['rel_path']}} -> {{last_err}}"
+
+        failed = []
+        with ThreadPoolExecutor(max_workers=SYNC_WORKERS) as ex:
+            futs = {{ex.submit(download_one, it, dst): (it, dst) for it, dst in missing_civitai}}
+            for fut in as_completed(futs):
+                ok, msg = fut.result()
+                print(msg)
+                if not ok:
+                    failed.append(futs[fut])
+        if failed:
+            print(f"\\n⚠️ 有 {{len(failed)}} 个文件下载失败：")
+            for it, dst in failed:
+                print(f"   - {{dst}}")
 """)
 
 # ---------------- Cell 3: uv 极速安装 ComfyUI + custom_nodes.tar 缓存 + user/output 软链 + 预置 4 套工作流 ----------------
@@ -434,7 +434,18 @@ def stage_drive_file(category: str, rel_path: str):
         return True, f"⏭️ 本地 SSD 已就绪: {category}/{rel_clean}"
     if dest.is_symlink():
         dest.unlink()
-    shutil.copy2(src, dest)
+    # 先拷入 .staging.part 临时文件再原子改名，防止未拷完就被误判为已热装
+    tmp = dest.with_suffix(dest.suffix + ".staging.part")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dest)
+    except Exception as e:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+        return False, f"❌ 拷贝失败: {category}/{rel_clean} ({e})"
     return True, f"📦 已拷到本地 SSD: {category}/{rel_clean} ({src.stat().st_size/(1024**2):.0f} MB)"
 
 def ensure_family_components(family: str):
@@ -497,10 +508,15 @@ cell_5 = code_cell("""
 IDLE_SHUTDOWN_MINUTES = 20 #@param {type:"integer"}
 CUSTOM_TOKEN = "" #@param {type:"string"}
 
-import asyncio, json, os, re, secrets, subprocess, sys, threading, time
+import asyncio, json, os, queue, re, secrets, subprocess, sys, threading, time
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import aiohttp
 from aiohttp import web
+
+TZ_CN = timezone(timedelta(hours=8))
+def ts_cn() -> str:
+    return datetime.now(TZ_CN).strftime("%H:%M:%S")
 
 COMFY_PORT = 8188
 PROXY_PORT = 8189
@@ -510,6 +526,55 @@ SHUTDOWN_FLAG = threading.Event()
 COMFY_PROC = None
 CF_PROC = None
 STAGE_LOCK = threading.Lock()
+STAGE_QUEUE = queue.Queue()
+STAGING_SET = set()
+STAGING_SET_LOCK = threading.Lock()
+STAGE_ERRORS = {}
+ACTIVE_JOBS = {}
+CURRENT_JOB = None
+
+def stage_worker_loop():
+    while not SHUTDOWN_FLAG.is_set():
+        try:
+            cat, rel_clean = STAGE_QUEUE.get(timeout=1.0)
+        except queue.Empty:
+            continue
+        key = f"{cat}/{rel_clean}"
+        t_st = time.time()
+        print(f"📦 [{ts_cn()}] 开始后台热装: {rel_clean}", flush=True)
+        try:
+            with STAGE_LOCK:
+                ok, msg = stage_on_demand(cat, rel_clean)
+            if ok:
+                STAGE_ERRORS.pop(key, None)
+                print(f"✅ [{ts_cn()}] 热装完成: {rel_clean} (耗时 {time.time() - t_st:.1f}s)", flush=True)
+            else:
+                STAGE_ERRORS[key] = msg
+                print(f"❌ [{ts_cn()}] 热装失败: {rel_clean} -> {msg}", flush=True)
+        except Exception as e:
+            STAGE_ERRORS[key] = str(e)
+            print(f"❌ [{ts_cn()}] 热装异常: {rel_clean} -> {e}", flush=True)
+        finally:
+            with STAGING_SET_LOCK:
+                STAGING_SET.discard(key)
+            STAGE_QUEUE.task_done()
+
+threading.Thread(target=stage_worker_loop, daemon=True).start()
+
+def enqueue_stage(cat: str, rel: str) -> str:
+    rel_clean = rel.replace("\\\\", "/").lstrip("/")
+    dest = Path(COMFY_DIR) / "models" / cat / rel_clean
+    src = Path(DRIVE_BASE_DIR) / "models" / cat / rel_clean
+    if dest.is_file() and not dest.is_symlink() and src.is_file() and dest.stat().st_size == src.stat().st_size:
+        return "staged"
+    key = f"{cat}/{rel_clean}"
+    with STAGING_SET_LOCK:
+        if key in STAGING_SET:
+            return "staging"
+        STAGING_SET.add(key)
+    STAGE_ERRORS.pop(key, None)
+    STAGE_QUEUE.put((cat, rel_clean))
+    return "queued"
 
 def touch_activity():
     global LAST_ACTIVITY
@@ -565,11 +630,9 @@ def list_drive_assets(category: str) -> list[str]:
     return sorted(p.relative_to(base).as_posix() for p in base.rglob("*.safetensors") if p.is_file())
 
 def materialize_prompt_assets(prompt_bytes: bytes):
-    \"\"\"在 /prompt 或 /api/prompt 转交 ComfyUI 前，自动将本次用到的 LoRA 与底模热拷到本地 SSD（防 FUSE 卡顿）。\"\"\"
-    if LORA_MODE == "drive_direct":
-        only_unets = True
-    else:
-        only_unets = False
+    \"\"\"在 /prompt 或 /api/prompt 转交 ComfyUI 前热装本次资产：
+    小文件（LoRA <= 2GB 且未撞锁）同步秒拷；大底模（> 2GB）或正忙时改走后台异步预热 + extra_model_paths.yaml 立即放行，彻底杜绝 Cloudflare 100s HTTP 524。\"\"\"
+    only_unets = (LORA_MODE == "drive_direct")
     try:
         payload = json.loads(prompt_bytes.decode("utf-8"))
     except Exception:
@@ -593,16 +656,27 @@ def materialize_prompt_assets(prompt_bytes: bytes):
                 needed.append(("diffusion_models", ext))
     if not needed:
         return
-    with STAGE_LOCK:
-        seen = set()
-        for cat, rel in needed:
-            rel_clean = rel.replace("\\\\", "/").lstrip("/")
-            if (cat, rel_clean) in seen:
-                continue
-            seen.add((cat, rel_clean))
-            dest = Path(COMFY_DIR) / "models" / cat / rel_clean
-            if not (dest.is_file() and not dest.is_symlink()):
-                stage_on_demand(cat, rel_clean)
+    seen = set()
+    for cat, rel in needed:
+        rel_clean = rel.replace("\\\\", "/").lstrip("/")
+        if (cat, rel_clean) in seen:
+            continue
+        seen.add((cat, rel_clean))
+        dest = Path(COMFY_DIR) / "models" / cat / rel_clean
+        src = Path(DRIVE_BASE_DIR) / "models" / cat / rel_clean
+        if dest.is_file() and not dest.is_symlink():
+            continue
+        if not src.is_file():
+            continue
+        sz = src.stat().st_size
+        # > 2GB 大底模或后台锁正忙时，不阻塞 /prompt（避免撞 524），改由后台队列异步拷并先由 extra_model_paths.yaml 直读
+        if sz > 2 * 1024**3 or not STAGE_LOCK.acquire(timeout=3):
+            enqueue_stage(cat, rel_clean)
+            continue
+        try:
+            stage_on_demand(cat, rel_clean)
+        finally:
+            STAGE_LOCK.release()
 
 def enrich_object_info_with_drive(raw: bytes) -> bytes:
     try:
@@ -705,6 +779,15 @@ async def handle_status(request: web.Request):
                 q_pend = len(qd.get("queue_pending") or [])
     except Exception:
         pass
+    with STAGING_SET_LOCK:
+        staging_list = sorted(STAGING_SET)
+    cur_job = None
+    if CURRENT_JOB:
+        cur_job = {
+            "prompt_id": CURRENT_JOB["prompt_id"],
+            "started_at": CURRENT_JOB["started_at"],
+            "elapsed_sec": round(time.time() - CURRENT_JOB["started_ts"], 1),
+        }
     return web.json_response({
         "ok": True,
         "idle_seconds": idle_sec,
@@ -715,6 +798,9 @@ async def handle_status(request: web.Request):
         **gpu,
         "staged_unets": staged_unets,
         "staged_loras": staged_loras,
+        "staging": staging_list,
+        "stage_errors": dict(STAGE_ERRORS),
+        "current_job": cur_job,
         "drive_unets": list_drive_assets("diffusion_models"),
         "drive_loras": list_drive_assets("loras"),
     })
@@ -724,15 +810,27 @@ async def handle_stage(request: web.Request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     touch_activity()
     body = await request.json()
-    results = []
-    def _do():
-        with STAGE_LOCK:
-            for cat in ("diffusion_models", "loras"):
-                for rel in body.get(cat, []) or []:
-                    ok, msg = stage_on_demand(cat, str(rel))
-                    results.append({"category": cat, "rel_path": rel, "ok": ok, "msg": msg})
-    await asyncio.to_thread(_do)
-    return web.json_response({"ok": True, "results": results})
+    queued, already_staged, already_staging = [], [], []
+    for cat in ("diffusion_models", "loras"):
+        for rel in body.get(cat, []) or []:
+            st = enqueue_stage(cat, str(rel))
+            if st == "queued":
+                queued.append(f"{cat}/{rel}")
+            elif st == "staging":
+                already_staging.append(f"{cat}/{rel}")
+            else:
+                already_staged.append(f"{cat}/{rel}")
+    with STAGING_SET_LOCK:
+        staging_list = sorted(STAGING_SET)
+    # 立即异步返回 HTTP 202，彻底避免 Cloudflare 隧道 100s HTTP 524 超时
+    return web.json_response({
+        "ok": True,
+        "async": True,
+        "queued": queued,
+        "already_staging": already_staging,
+        "already_staged": already_staged,
+        "staging": staging_list,
+    }, status=202)
 
 async def handle_upload_lora(request: web.Request):
     if not check_auth(request):
@@ -812,6 +910,59 @@ async def handle_proxy(request: web.Request):
                 data = await asyncio.to_thread(enrich_models_list_with_drive, folder, data)
         return web.Response(status=resp.status, headers=resp_headers, body=data)
 
+async def comfy_job_monitor(app: web.Application):
+    \"\"\"极简生图起止时间播报：仅在任务开始与结束/中断/失败时各打印 1 行北京时间（零刷屏）。\"\"\"
+    global CURRENT_JOB
+    session: aiohttp.ClientSession = app["client"]
+    ws_url = f"ws://127.0.0.1:{COMFY_PORT}/ws?clientId=colab_monitor"
+    while not SHUTDOWN_FLAG.is_set():
+        try:
+            async with session.ws_connect(ws_url, heartbeat=30) as ws:
+                async for msg in ws:
+                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        continue
+                    try:
+                        ev = json.loads(msg.data)
+                    except Exception:
+                        continue
+                    etype = ev.get("type")
+                    data = ev.get("data") or {}
+                    pid = data.get("prompt_id")
+                    if not pid:
+                        continue
+                    short_id = str(pid)[:8]
+                    if etype == "execution_start":
+                        touch_activity()
+                        now_ts = time.time()
+                        now_str = ts_cn()
+                        info = {"prompt_id": pid, "started_ts": now_ts, "started_at": now_str}
+                        ACTIVE_JOBS[pid] = info
+                        CURRENT_JOB = info
+                        print(f"🎨 [{now_str}] 开始生图 (#{short_id})", flush=True)
+                    elif etype == "execution_success" or (etype == "executing" and data.get("node") is None):
+                        info = ACTIVE_JOBS.pop(pid, None)
+                        if info:
+                            touch_activity()
+                            if CURRENT_JOB and CURRENT_JOB.get("prompt_id") == pid:
+                                CURRENT_JOB = None
+                            elapsed = time.time() - info["started_ts"]
+                            print(f"✅ [{ts_cn()}] 生图结束 (#{short_id} | 耗时 {elapsed:.1f}s)", flush=True)
+                    elif etype == "execution_interrupted":
+                        info = ACTIVE_JOBS.pop(pid, None)
+                        if CURRENT_JOB and CURRENT_JOB.get("prompt_id") == pid:
+                            CURRENT_JOB = None
+                        elapsed = (time.time() - info["started_ts"]) if info else 0.0
+                        print(f"⏹️ [{ts_cn()}] 生图中断 (#{short_id} | 耗时 {elapsed:.1f}s)", flush=True)
+                    elif etype == "execution_error":
+                        info = ACTIVE_JOBS.pop(pid, None)
+                        if CURRENT_JOB and CURRENT_JOB.get("prompt_id") == pid:
+                            CURRENT_JOB = None
+                        elapsed = (time.time() - info["started_ts"]) if info else 0.0
+                        err_msg = str(data.get("exception_message") or "未知错误").strip().splitlines()[0][:120]
+                        print(f"❌ [{ts_cn()}] 生图失败 (#{short_id} | 耗时 {elapsed:.1f}s): {err_msg}", flush=True)
+        except Exception:
+            await asyncio.sleep(2)
+
 async def idle_watchdog(app: web.Application):
     if IDLE_SHUTDOWN_MINUTES <= 0:
         return
@@ -848,6 +999,7 @@ def run_proxy_thread():
         site = web.TCPSite(runner, "127.0.0.1", PROXY_PORT)
         await site.start()
         asyncio.create_task(idle_watchdog(app))
+        asyncio.create_task(comfy_job_monitor(app))
         while not SHUTDOWN_FLAG.is_set():
             await asyncio.sleep(1)
         await app["client"].close()

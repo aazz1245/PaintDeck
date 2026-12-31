@@ -1972,6 +1972,20 @@ html.app .ba-theme .unit-head {
   font: 800 14px/1.2 var(--f-data);
   color: var(--label);
 }
+.ba-theme .colab-staging {
+  margin-top: 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(53, 184, 238, 0.14);
+  border: 1px solid rgba(53, 184, 238, 0.45);
+  color: #105d88;
+  font: 700 12px/1.35 var(--f-ui);
+}
+:root[data-theme="dark"] .ba-theme .colab-staging {
+  background: rgba(53, 184, 238, 0.16);
+  color: #8cdbff;
+  border-color: rgba(114, 218, 255, 0.4);
+}
 .ba-theme .colab-assets {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

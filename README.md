@@ -102,6 +102,7 @@ cargo test --test golden_graphs
 
 | 版本 | 日期 | 摘要 |
 |---|---|---|
+| **v1.2.5** | 2026-12-31 | 徹底根治 Colab 按需熱裝 `HTTP 524` 超時問題：Cell 4/5 改為 `.staging.part` 原子落盤與**非同步後台熱裝佇列**（`POST /_colab/stage` 立即回傳 `HTTP 202`，永不觸發 Cloudflare 100 秒超時；`/prompt` 遇未預裝大底模自動放行並後台預熱）；Colab Cell 5 新增極簡生圖起止播報（UTC+8 北京時間僅打開始與結束/耗時各 1 行，零刷屏），同步透傳 `staging` 與 `current_job` 至繪匣內建控制台；後端 `api_colab.rs` 自動剝離 Windows `\\?\` 路徑前綴；Cell 2 `skip` 模式優化至 `<1 秒`。 |
 | **v1.2.4** | 2026-12-31 | 原生內建 **Colab L4 雲端算力控制台（`⚡ Colab`）** 與頂欄 **`[ 🖥️ 4070 | ☁️ L4 ]`** 一鍵熱切換膠囊：新增後端 `/api/colab/*` 控制路由（狀態輪詢、一鍵貼上 URL+TOKEN 啟動本機透明橋、無需關機秒切本機 4070 / 雲端 L4、遠端顯存釋放、Google Drive 5TB 底模/LoRA 按需熱裝、一鍵遠端關機停扣並自動切回本機 4070、白名單開啟 Colab 筆記本與 ComfyUI 視覺畫布）；配合 `tools/colab/` 冷熱分離 v3 筆記本與按需加載代理橋，徹底免去外開命令列視窗。 |
 | **v1.2.3** | 2026-12-30 | 升級放大流水線為固定順序 **1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大**（5 項任意開關、SAM 未偵測到目標自動略過接力下一步）；修復 SAM 3 整圖壓縮導致挖空雙眼問題（改為先局部裁切再分割 + 掃描線填洞 + 眼區覆蓋校驗與橢圓臉框兜底、限制過度 `lanczos` 虛拉、保障 Krea 2 Turbo 低重繪有效步數）；1.1 修臉與 1.2 修手統一採用通用局部精修提示詞（全入口共用）；同步收錄隨機頁 MOSS Editorial 外掛、原生 `/api/image/{id}/reveal`（支援 `_trash` 回收區定位）與模型預設參數優化。 |
 | **v1.2.2** | 2026-12-28 | 將 MOSS-T.A.R.D 5,002 畫師填寫框全面推廣套用至**所有 MOSS 模型**（含 `OneObsession`、`MOSS-Image-Base Turbo`、`moss_image_sft` 與 MOSS 工作流組），全線隱藏 MOSS 片段庫；切換原生 `MossTard` 與其他 MOSS 時自動在預設推薦強度 `1.0 ↔ 1.5` 間切換；後端自動復用本機 `engrams_only` 或 `MossTard` 權重作為 `external_table` 為非 MossTard 模型無縫外掛 `MossTardPromptEncode`／`MossTardApplyConditioning`（留空時維持 100% 原生 MOSS 節點圖）。 |
