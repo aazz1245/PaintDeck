@@ -134,22 +134,26 @@ test("所有 MOSS 模型（MossTard / OneObsession / MOSS Turbo / MOSS 工作流
   get("#mossTardStr").value = "1.0";
   get("#mossTardMix").value = "concat";
 
-  // 1. 原生 MossTard：隱藏片段庫、顯示畫師框、預設強度 1.0
+  // 1. 原生 MossTard：隱藏片段庫、顯示畫師框、預設強度 1.0、50 步 CFG 3
   get("#model").value = "MossTard_v1_int8_convrot.safetensors";
   modelDefaults();
   familyUI();
   assert.equal(get("#genAssets").hidden, true);
   assert.equal(get("#mossTardArtistBox").hidden, false);
   assert.equal(get("#mossTardStr").value, "1");
+  assert.equal(Number(get("#steps").value), 50);
+  assert.equal(Number(get("#cfg").value), 3);
   assert.match(get("#mossTardTitle").textContent, /內建/);
 
-  // 2. 其他 MOSS 模型（OneObsession）：隱藏片段庫、顯示畫師框、強度自動切至外掛建議 1.5
+  // 2. 其他 MOSS 模型（OneObsession）：隱藏片段庫、顯示畫師框、強度自動切至外掛建議 1.5、50 步 CFG 3
   get("#model").value = "OneObsession_BASE_v2-INT8.safetensors";
   modelDefaults();
   familyUI();
   assert.equal(get("#genAssets").hidden, true);
   assert.equal(get("#mossTardArtistBox").hidden, false);
   assert.equal(get("#mossTardStr").value, "1.5");
+  assert.equal(Number(get("#steps").value), 50);
+  assert.equal(Number(get("#cfg").value), 3);
   assert.match(get("#mossTardTitle").textContent, /外掛/);
 
   // 2a. 普通 MOSS 留空畫師不送 p.mosstard；填畫師則送出

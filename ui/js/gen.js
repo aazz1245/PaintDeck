@@ -984,13 +984,13 @@ function modelDefaults() {
       pick("sampler", "euler");
       pick("scheduler", "simple");
     } else if (isMossTard()) {
-      F("steps").value = 22;
-      F("cfg").value = 3.2;
+      F("steps").value = 50;
+      F("cfg").value = 3;
       pick("sampler", "euler");
       pick("scheduler", "simple");
     } else {
-      F("steps").value = 30;
-      F("cfg").value = 5;
+      F("steps").value = 50;
+      F("cfg").value = 3;
       pick("sampler", "euler");
       pick("scheduler", "sgm_uniform");
     }
@@ -1064,8 +1064,8 @@ function modelHint() {
     ? (mossTurbo
       ? "MOSS-Image-Base Turbo：10 步（快草稿可用 8 步）、CFG 1、euler＋simple（10／8 步且 simple 時自動套用官方 v1.1 ManualSigmas 排程，Shift 5.0、已關閉 SLG，負面提示詞不生效）。請使用 plain euler，可疊加 MOSS-Image-Base 風格／角色 LoRA（不適用 SFT LoRA）。建議尺寸：1024×1024、960×1440、832×1248、1248×832。"
       : isMossTard()
-      ? "MOSS-T.A.R.D v1.0（內建 5,002 畫師 Engram）：推薦 20～24 步、CFG 3.2、euler＋simple；負面詞可留空。請在上方「畫師」框填入畫師（如 by chen bin, (by wlop:0.75)），可選 concat 串聯或 blend 融合；自動走 ComfyUI-MossTard 節點並與版面框 JSON 相容。"
-      : "MOSS-Image：30 步、CFG 5、euler＋sgm_uniform；文字編碼器 qwen3.5_9b_w4a8_gptq（負面提示詞有效）。" +
+      ? "MOSS-T.A.R.D v1.0（內建 5,002 畫師 Engram）：文生圖預設 50 步、CFG 3、euler＋simple（僅 m+k 二採一採草圖用 22 步、CFG 3.2）；負面詞可留空。請在上方「畫師」框填入畫師（如 by chen bin, (by wlop:0.75)），可選 concat 串聯或 blend 融合；自動走 ComfyUI-MossTard 節點並與版面框 JSON 相容。"
+      : "MOSS-Image：文生圖預設 50 步、CFG 3、euler＋sgm_uniform（僅 m+k 二採一採草圖用 22 步、CFG 3.2）；文字編碼器 qwen3.5_9b_w4a8_gptq（負面提示詞有效）。" +
       "擅長排版和畫字（中英文都行），提示詞用完整句子描述；要畫的字放在引號裡。不支援 Anima 的 LoRA、構圖控制。")
     : fam() === "krea2"
     ? (isTurboModel()

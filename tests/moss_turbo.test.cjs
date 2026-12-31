@@ -86,8 +86,8 @@ test('MOSS-Image-Base Turbo v1.1 / v1 自動套用 10 步、CFG 1、euler + simp
   const e = makeEditor();
   e.choose('OneObsession_BASE_v2-INT8.safetensors');
   assert.equal(e.isMossTurbo(), false);
-  assert.equal(Number(e.get('steps').value), 30);
-  assert.equal(Number(e.get('cfg').value), 5);
+  assert.equal(Number(e.get('steps').value), 50);
+  assert.equal(Number(e.get('cfg').value), 3);
   assert.equal(e.get('sampler').value, 'euler');
   assert.equal(e.get('scheduler').value, 'sgm_uniform');
 
@@ -109,11 +109,11 @@ test('MOSS-Image-Base Turbo v1.1 / v1 自動套用 10 步、CFG 1、euler + simp
   assert.equal(Number(e.get('cfg').value), 1);
   assert.equal(e.get('scheduler').value, 'simple');
 
-  // 切回普通 MOSS Base：恢復 30 步、CFG 5、euler + sgm_uniform，且 MOSS 預設前綴與負面詞完整保留
+  // 切回普通 MOSS Base：恢復 50 步、CFG 3、euler + sgm_uniform，且 MOSS 預設前綴與負面詞完整保留
   e.choose('OneObsession_BASE_v2-INT8.safetensors');
   assert.equal(e.isMossTurbo(), false);
-  assert.equal(Number(e.get('steps').value), 30);
-  assert.equal(Number(e.get('cfg').value), 5);
+  assert.equal(Number(e.get('steps').value), 50);
+  assert.equal(Number(e.get('cfg').value), 3);
   assert.equal(e.get('sampler').value, 'euler');
   assert.equal(e.get('scheduler').value, 'sgm_uniform');
   assert.equal(e.get('promptPrefix').value, e.defaults.moss.promptPrefix);
