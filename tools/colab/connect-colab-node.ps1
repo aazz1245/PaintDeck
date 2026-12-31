@@ -223,8 +223,8 @@ for ($i = 0; $i -lt 25; $i++) {
             $vramGb = [math]::Round($dev.vram_total / 1GB, 1)
             Write-Host "🟢 Colab ComfyUI 连通成功！" -ForegroundColor Green
             Write-Host "   GPU: $($dev.name) ($vramGb GB VRAM) | ComfyUI: $($stats.system.comfyui_version)" -ForegroundColor Cyan
-            if ($dev.name -notmatch 'L4') {
-                Write-Warning "检测到远端 GPU 为 $($dev.name)（非 L4），请确认算力消耗符合预期！"
+            if ($dev.name -notmatch 'L4|PRO 6000|Blackwell|G4') {
+                Write-Warning "检测到远端 GPU 为 $($dev.name)（非 L4/G4），请确认算力消耗符合预期！"
             }
             break
         }

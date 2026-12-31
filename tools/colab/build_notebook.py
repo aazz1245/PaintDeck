@@ -61,10 +61,10 @@ cell_intro = md_cell("""
   - 双击本机 `Colab_L4_控制台.cmd` 粘贴 Cell 5 链接即可**一键直达 ComfyUI 原生可视化画布 (`:18188`)** 或 **繪匣 PaintDeck (`:8190`)**，实时看 L4 显存并在控制台一键远程关机停扣（公网仍强制 Bearer Token `401` 防白嫖）。
 """)
 
-# ---------------- Cell 1: 挂载 Drive & 强制 L4 检查 ----------------
+# ---------------- Cell 1: 挂载 Drive & 校验 L4 / G4 GPU ----------------
 cell_1 = code_cell("""
-#@title 1️⃣ 挂载 5 TB Google Drive & 校验 L4 GPU
-ENFORCE_L4_ONLY = True #@param {type:"boolean"}
+#@title 1️⃣ 挂载 5 TB Google Drive & 校验 GPU（默认白名单 L4 / G4，拦截 A100/H100）
+ALLOW_GPU_TIER = "L4_OR_G4" #@param ["L4_OR_G4", "L4_ONLY", "G4_ONLY", "ANY"]
 ALLOW_CPU_FOR_SYNC_ONLY = False #@param {type:"boolean"}
 DRIVE_BASE_DIR = "/content/drive/MyDrive/PaintDeck_Colab" #@param {type:"string"}
 
@@ -84,14 +84,21 @@ if not gpu_out:
     if ALLOW_CPU_FOR_SYNC_ONLY:
         print("🆓 当前为免费 CPU 运行时（0 算力点消耗），仅用于执行 Cell 2 同步模型到 Google Drive。")
     else:
-        raise RuntimeError("❌ 未检测到 GPU！请在菜单「代码执行程序 → 更改运行时类型」选择 L4 GPU（若仅首次同步模型到 Drive 可勾选 ALLOW_CPU_FOR_SYNC_ONLY）。")
+        raise RuntimeError("❌ 未检测到 GPU！请在菜单「代码执行程序 → 更改运行时类型」选择 L4 或 G4 GPU（若仅首次同步模型到 Drive 可勾选 ALLOW_CPU_FOR_SYNC_ONLY）。")
 else:
     gpu_line = gpu_out.splitlines()[0]
+    gpu_up = gpu_line.upper()
+    is_l4 = "L4" in gpu_up
+    is_g4 = any(k in gpu_up for k in ("RTX PRO 6000", "PRO 6000", "BLACKWELL", "G4"))
     print(f"🖥️ 当前分配 GPU: {gpu_line}")
-    if ENFORCE_L4_ONLY and ("L4" not in gpu_line.upper()):
+    if ALLOW_GPU_TIER == "L4_ONLY" and not is_l4:
+        raise RuntimeError(f"⛔ 当前 GPU 为 [{gpu_line}]，不符合 L4_ONLY 规定！请释放运行时避免多扣算力点。")
+    elif ALLOW_GPU_TIER == "G4_ONLY" and not is_g4:
+        raise RuntimeError(f"⛔ 当前 GPU 为 [{gpu_line}]，不符合 G4_ONLY 规定！请释放运行时避免误用 A100/H100。")
+    elif ALLOW_GPU_TIER == "L4_OR_G4" and not (is_l4 or is_g4):
         raise RuntimeError(
-            f"⛔ 当前 GPU 为 [{gpu_line}]，不符合『仅使用 L4』规定！\\n"
-            f"请立刻点击「代码执行程序 → 断开连接并删除运行时」，切换为 L4 GPU 后再运行，避免多扣算力点。"
+            f"⛔ 当前 GPU 为 [{gpu_line}]，不在『L4 / G4』允许白名单内（疑似回退到了 A100/H100）！\\n"
+            f"请立刻点击「代码执行程序 → 断开连接并删除运行时」防止高倍扣点。"
         )
 
 if not os.path.exists("/content/drive/MyDrive"):
