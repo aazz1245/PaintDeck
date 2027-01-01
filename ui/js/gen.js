@@ -6,6 +6,7 @@ import { attachAutocomplete, punctFixOn } from "./autocomplete.js";
 import * as mask from "./mask.js";
 import * as loras from "./loras.js";
 import * as tagger from "./tagger.js";
+import * as taggerMode from "./tagger_mode.js";
 import * as refs from "./refs.js";
 import * as pe from "./pe.js";
 import * as promptx from "./promptx.js";
@@ -312,6 +313,16 @@ export function init() {
       return;
     }
     setMode(b.dataset.mode);
+  });
+  taggerMode.init({
+    getInit: () => S.init,
+    getFamily: () => fam(),
+    getTriggers: triggerWords,
+    apply: applyTags,
+    applyAndGo: (text) => {
+      setMode("txt2img");
+      applyTags(text, true);
+    },
   });
 
   // 尺寸（統一 1MP / 2MP / 4MP 解析度檔位）
@@ -1510,6 +1521,7 @@ export function syncUpscaleUI() {
   const mode = S.mode;
   const isUp = mode === "upscale";
   const isInpaint = mode === "inpaint";
+  const isTool = mode === "tagger" || mode === "rembg";
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
@@ -1536,27 +1548,52 @@ export function syncUpscaleUI() {
   if (F("ctrlSketch")) F("ctrlSketch").hidden = true;
   if (F("exportRow")) F("exportRow").hidden = isUp || isInpaint;
   if (F("presetRow")) F("presetRow").hidden = isInpaint;
+  if (isTool) {
+    if (F("promptBox")) F("promptBox").hidden = true;
+    setDockVisible("prompt", false);
+    if (F("modelBox")) F("modelBox").hidden = true;
+    setDockVisible("lora", false);
+    setDockVisible("sampler", false);
+    setDockVisible("extra", false);
+    if (F("initTagger")) F("initTagger").hidden = true;
+    if (F("xyOpen")) F("xyOpen").hidden = true;
+    if (F("exportRow")) F("exportRow").hidden = true;
+    if (F("presetRow")) F("presetRow").hidden = true;
+  }
   if (F("maskEdit")) F("maskEdit").classList.toggle("go", isInpaint);
   F("page-gen")?.classList.toggle("mode-inpaint", isInpaint);
   if (F("hiresBox")) F("hiresBox").hidden = true;
   syncInpaintUI();
 }
 
+const TOOL_MODES = new Set(["tagger", "rembg"]);
+
+function syncGenBtnLabel(mode) {
+  const btn = F("genBtn");
+  if (!btn) return;
+  const label = mode === "tagger" ? "反推" : mode === "rembg" ? "去背" : "生成";
+  btn.innerHTML = `<span class="led"></span>${label}<small>CTRL + ENTER</small>`;
+}
+
 export function setMode(mode) {
   const prevMode = S.mode;
-  if (prevMode && prevMode !== mode) {
+  if (prevMode && prevMode !== mode && !TOOL_MODES.has(prevMode)) {
     saveModeForm(prevMode);
   }
   S.mode = mode;
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
-  loadModeForm(mode);
+  if (!TOOL_MODES.has(mode)) {
+    loadModeForm(mode);
+  }
+  const isTagger = mode === "tagger";
+  const isRembg = mode === "rembg";
   const needInit = mode !== "txt2img" && mode !== "multiref" && mode !== "booru" && mode !== "krea2_hybrid";
-  if (F("modelBox")) F("modelBox").hidden = mode === "krea2_hybrid";
+  if (F("modelBox")) F("modelBox").hidden = mode === "krea2_hybrid" || isTagger || isRembg;
   if (F("krea2HybridBox")) F("krea2HybridBox").hidden = mode !== "krea2_hybrid";
   F("refBox").hidden = mode !== "multiref";
   F("initBox").hidden = !needInit;
   F("maskEdit").hidden = mode !== "inpaint";
-  F("sizeBox").hidden = mode === "inpaint" || mode === "upscale" || mode === "strip" || mode === "sheet" || mode === "outpaint";
+  F("sizeBox").hidden = mode === "inpaint" || mode === "upscale" || mode === "strip" || mode === "sheet" || mode === "outpaint" || isTagger || isRembg;
   F("autoSizeRow").hidden = !(mode === "img2img" || mode === "multiref");
   F("autoSizeRow").lastChild.textContent = " " + (SIZE_AUTO_TEXT[mode] || SIZE_AUTO_TEXT.img2img);
   F("denoiseBox").hidden = !(mode === "img2img" || mode === "inpaint");
@@ -1566,11 +1603,18 @@ export function setMode(mode) {
   F("outpaintBox").hidden = mode !== "outpaint";
   F("stripBox").hidden = mode !== "strip";
   F("sheetBox").hidden = mode !== "sheet";
+  if (F("taggerSideBox")) F("taggerSideBox").hidden = !isTagger;
+  if (F("rembgBox")) F("rembgBox").hidden = !isRembg;
+  if (F("taggerPanel")) F("taggerPanel").hidden = !isTagger;
+  if (F("genStage")) F("genStage").hidden = isTagger;
   const isBooru = mode === "booru";
   const bp = F("booruPanel"), bs = F("booruSplitter");
   if (bp) bp.hidden = !isBooru;
   if (bs) bs.hidden = !isBooru;
   if (isBooru) booru.onModeActive?.();
+  if (isTagger) taggerMode.onTaggerActive();
+  if (isRembg) taggerMode.refreshRembgStatus();
+  syncGenBtnLabel(mode);
   F("controlBox").hidden = !(mode === "txt2img" || mode === "img2img");
   if (false && mode === "img2img" && app.state) {
     if (fam() === "qwen21") F("denoise").value = 1;
@@ -1666,6 +1710,7 @@ export function setInit(r) {
   S.mask = null;
   if (S.mode === "txt2img") setMode("img2img");
   showInit();
+  taggerMode.onInitChanged(S.mode === "tagger");
   save();
 }
 
@@ -2781,6 +2826,11 @@ function paramsToForm(p) {
 
 // ---------------------------------------------------------------- 生成
 async function generate() {
+  if (S.mode === "tagger") {
+    if (!S.init?.name) return toast("請先放入一張圖片", "err");
+    await taggerMode.runTagger(true);
+    return;
+  }
   refreshGenNode();  // 排隊數隨時在變：按生成前先更新一次（不用等）
   if (F("genBtn").disabled) return;  // 連按兩下：第一下還在等狀態、等 AI 改寫
   if (!app.state) {  // 剛打開網頁、狀態還沒讀到
@@ -2789,6 +2839,29 @@ async function generate() {
   }
   if (!app.state?.online) return toast("ComfyUI 沒有連線：點狀態列的系統狀態，按「重開 ComfyUI」", "err");
   if (F("genBtn").disabled) return;
+  if (S.mode === "rembg") {
+    if (!S.init?.name) return toast("請先放入一張圖片", "err");
+    const btn = F("genBtn");
+    btn.disabled = true;
+    try {
+      const m = await taggerMode.refreshRembgStatus(true);
+      if (!m?.bg) return toast(`缺少去背模型 ${m?.bg_name || "birefnet.safetensors"}`, "err");
+      const q = { mode: "rembg", model: F("model")?.value || "", init_image: S.init.name, prompt: "", negative: "", seed: 0 };
+      const nodeWrap = F("genNodeWrap");
+      if (nodeWrap && !nodeWrap.hidden && F("genNode").value) q.node = F("genNode").value;
+      const r = await api("/api/generate", { json: { count: 1, params: q } });
+      for (const j of r.jobs) {
+        S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: 0, mode: "rembg" });
+      }
+      S.lastSeed = r.jobs[0]?.seed;
+      renderStrip();
+    } catch (e) {
+      toast("去背失敗：" + e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
   F("genBtn").disabled = true;
   let ok;
   // 一鍵脫衣、四視圖、放大不用提示詞框，也就不跑 AI 改寫

@@ -87,6 +87,8 @@
       <button data-mode="strip" data-ic="i2i" type="button" hidden></button>
       <button data-mode="sheet" data-ic="multi" type="button" title="角色四視圖（設定稿）一次改：換衣服、改顏色、脫衣，每個視角同步改（Qwen 2.1，不用切模型）">四視圖</button>
       <button data-mode="booru" data-ic="slides" type="button" title="畫廊：從 Danbooru、Gelbooru 等圖庫搜尋並挑選圖片與標籤">畫廊</button>
+      <button data-mode="tagger" data-ic="tags" type="button">反推</button>
+      <button data-mode="rembg" data-ic="cutout" type="button">去背</button>
     </div>
 
     <section class="group" id="modelBox">
@@ -484,6 +486,36 @@
       <div class="muted sm">要改哪件衣服要點名，例如「紅色西裝外套」；只寫「上衣」常常整張沒改。</div>
       <div class="muted sm">照「Qwen21 四視圖編輯」工作流：你寫的要求外面會自動包一段「保持人物、姿勢、四視圖排版不變，各視角同步修改」。不用切模型，自動用 Qwen 2.1 官方 Turbo；生成頁選 Qwen 時改用那個模型和它的 LoRA。輸出約 160 萬像素、比例跟原圖一樣。</div>
     </section>
+
+    <section class="group" id="taggerSideBox" hidden>
+      <span class="lbl" data-silk="TAGGER">反推</span>
+      <div class="tgp-kv"><span class="sub">模型</span><span class="tgp-val" id="tgpModelName">WD EVA02-Large v3</span></div>
+      <div>
+        <span class="fader-row"><span class="name">門檻</span><output id="tgpThrOut" class="vfd">0.35</output></span>
+        <input type="range" id="tgpThr" min="0.2" max="0.8" step="0.05" value="0.35" aria-label="門檻">
+      </div>
+      <div>
+        <span class="sub">格式</span>
+        <select id="tgpFmt" aria-label="格式">
+          <option value="auto">自動</option>
+          <option value="tags">Danbooru</option>
+          <option value="prose">英文段落</option>
+        </select>
+      </div>
+      <div class="row gap wrap">
+        <label class="check inline"><input type="checkbox" id="tgpClean" checked> 自動清理</label>
+        <label class="check inline"><input type="checkbox" id="tgpZh" checked> 中文</label>
+      </div>
+    </section>
+
+    <section class="group" id="rembgBox" hidden>
+      <span class="lbl" data-silk="REMBG">去背</span>
+      <div class="tgp-kv">
+        <span class="sub">模型</span>
+        <span class="tgp-val" id="rembgModelName">birefnet.safetensors</span>
+        <span class="tgp-state" id="rembgModelState"></span>
+      </div>
+    </section>
   </div>
 
   <div class="dock-grp" data-dock="extra">
@@ -633,7 +665,36 @@
     </section>
     <div class="booru-splitter" id="booruSplitter" hidden title="拖曳調整畫廊寬度（雙擊重設寬度）"></div>
 
-    <section class="panel monitor stage screws" aria-label="畫面">
+    <section class="panel screws tgp-panel" id="taggerPanel" hidden aria-label="反推">
+      <div class="tgp-head">
+        <span class="tgp-title">反推</span>
+        <span class="chip on" id="tgpRating" hidden></span>
+        <span class="grow"></span>
+        <button class="akey sm" id="tgpSelAll" type="button">全選</button>
+        <button class="akey sm" id="tgpResetClean" type="button">清理</button>
+        <button class="akey sm" id="tgpCopyTags" type="button">複製標籤</button>
+      </div>
+      <div class="tg-result tgp-result" id="tgpResult"></div>
+      <div class="tgp-cap">
+        <div class="row gap wrap">
+          <button class="akey sm" id="tgpCapGo" type="button">AI 段落</button>
+          <button class="akey sm warn" id="tgpCapCancel" type="button" hidden>取消</button>
+          <label class="check inline"><input type="checkbox" id="tgpCapZh" checked> 中文</label>
+          <label class="check inline" id="tgpCapUseRow" hidden><input type="checkbox" id="tgpCapUse" checked> <span id="tgpCapUseLabel">接在標籤後</span></label>
+          <span class="pe-status" id="tgpCapStatus" role="status" aria-live="polite"></span>
+        </div>
+        <textarea id="tgpCap" rows="5" spellcheck="false" hidden aria-label="AI 段落"></textarea>
+        <div class="pe-zh" id="tgpCapZhText" hidden></div>
+      </div>
+      <div class="row gap wrap tgp-actions">
+        <button class="akey go" id="tgpApplyGo" type="button">套用並前往文生圖</button>
+        <button class="akey" id="tgpReplace" type="button">取代提示詞</button>
+        <button class="akey" id="tgpAppend" type="button">追加</button>
+        <button class="akey" id="tgpCopy" type="button">複製</button>
+      </div>
+    </section>
+
+    <section class="panel monitor stage screws" id="genStage" aria-label="畫面">
     <div class="readout" aria-live="polite"><span id="osdl">● READY</span><span class="sep"></span><span id="osdm">—</span><span class="grow"></span><span class="a" id="osdr"></span></div>
     <div class="viewer" id="viewer">
       <div class="win" id="win">

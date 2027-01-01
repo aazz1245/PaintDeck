@@ -45,6 +45,7 @@ export const ICONS = {
   max: '<rect x="5" y="5" width="14" height="14" rx="1"/><path d="M5 9h14"/>',
   power: '<path d="M12 3v9M7.8 7.4a7 7 0 1 0 8.4 0"/>',
   expand: '<rect x="8" y="8" width="8" height="8" rx="1"/><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>',
+  cutout: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 2"/><circle class="af" cx="12" cy="9.5" r="3"/><path class="a" d="M6.5 19a5.5 5.5 0 0 1 11 0"/>',
 };
 export const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 export function setIc(el, n) {
