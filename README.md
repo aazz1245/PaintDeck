@@ -69,6 +69,7 @@
 | `ui/ba/` | BA 背景紋理、主標題標誌與應用圖示 |
 | `resources/` | 附帶詞庫、姿勢資源、節點範本與工具設定 |
 | `tests/` | Node.js 原生測試集（`*.test.cjs`） |
+| `ASSETS_CATALOG.md` | 本機 ComfyUI 模型、LoRA（附 LoRA 管理器原始 C 站連結）與全部插件（GitHub 連結）完整盤點清單 |
 
 ### 開發與熱更新
 - **僅修改前端（`ui/*`）**：不需編譯 Rust，直接於瀏覽器或桌面視窗重新整理即可生效。
