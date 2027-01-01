@@ -59,7 +59,10 @@ test("工具模式（反推／去背）獨立記憶保護與正確串接後端 A
   assert.match(genJs, /if \(S\.mode === "rembg"\)/);
   assert.match(genJs, /mode: "rembg", model: F\("model"\)\?\.value \|\| "", init_image: S\.init\.name/);
   assert.match(genJs, /F\("sizeBox"\)\.hidden = \["inpaint", "upscale", "strip", "sheet", "outpaint", "tagger", "rembg"\]\.includes\(S\.mode\)/);
+  assert.match(genJs, /setDockVisible\("params", !isTool\);/);
   assert.match(genJs, /for \(const id of \["sizeReadoutLbl", "sizeVfd", "sizeAspect"\]\)/);
+  const srcMatch = html.match(/<div class="dock-grp" data-dock="source">[\s\S]*?<div class="dock-grp" data-dock="prompt">/);
+  assert.ok(srcMatch && srcMatch[0].includes('id="taggerSideBox"') && srcMatch[0].includes('id="rembgBox"'), "反推與去背控制區應位於 source 面板，不依賴 params（尺寸與模式設定）面板");
 
   assert.match(taggerModeJs, /api\("\/api\/tagger"/);
   assert.match(taggerModeJs, /fetch\("\/api\/pe\/rewrite"/);

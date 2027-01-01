@@ -1548,6 +1548,7 @@ export function syncUpscaleUI() {
   if (F("ctrlSketch")) F("ctrlSketch").hidden = true;
   if (F("exportRow")) F("exportRow").hidden = isUp || isInpaint;
   if (F("presetRow")) F("presetRow").hidden = isInpaint;
+  setDockVisible("params", !isTool);
   if (isTool) {
     if (F("promptBox")) F("promptBox").hidden = true;
     setDockVisible("prompt", false);

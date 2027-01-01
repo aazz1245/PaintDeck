@@ -200,6 +200,36 @@
         </select>
       </div>
     </section>
+
+    <section class="group" id="taggerSideBox" hidden>
+      <span class="lbl" data-silk="TAGGER">反推</span>
+      <div class="tgp-kv"><span class="sub">模型</span><span class="tgp-val" id="tgpModelName">WD EVA02-Large v3</span></div>
+      <div>
+        <span class="fader-row"><span class="name">門檻</span><output id="tgpThrOut" class="vfd">0.35</output></span>
+        <input type="range" id="tgpThr" min="0.2" max="0.8" step="0.05" value="0.35" aria-label="門檻">
+      </div>
+      <div>
+        <span class="sub">格式</span>
+        <select id="tgpFmt" aria-label="格式">
+          <option value="auto">自動</option>
+          <option value="tags">Danbooru</option>
+          <option value="prose">英文段落</option>
+        </select>
+      </div>
+      <div class="row gap wrap">
+        <label class="check inline"><input type="checkbox" id="tgpClean" checked> 自動清理</label>
+        <label class="check inline"><input type="checkbox" id="tgpZh" checked> 中文</label>
+      </div>
+    </section>
+
+    <section class="group" id="rembgBox" hidden>
+      <span class="lbl" data-silk="REMBG">去背</span>
+      <div class="tgp-kv">
+        <span class="sub">模型</span>
+        <span class="tgp-val" id="rembgModelName">birefnet.safetensors</span>
+        <span class="tgp-state" id="rembgModelState"></span>
+      </div>
+    </section>
   </div>
 
   <div class="dock-grp" data-dock="prompt">
@@ -485,36 +515,6 @@
       <div class="drop small" id="sheetRefDrop"><img id="sheetRefImg" alt=""><div class="drop-hint">服裝參考圖（圖2，可空白）：拖曳或<button class="link" id="sheetRefPick" type="button">選擇檔案</button>、<button class="link" id="sheetRefGallery" type="button">從圖庫選</button>；點圖移除</div></div>
       <div class="muted sm">要改哪件衣服要點名，例如「紅色西裝外套」；只寫「上衣」常常整張沒改。</div>
       <div class="muted sm">照「Qwen21 四視圖編輯」工作流：你寫的要求外面會自動包一段「保持人物、姿勢、四視圖排版不變，各視角同步修改」。不用切模型，自動用 Qwen 2.1 官方 Turbo；生成頁選 Qwen 時改用那個模型和它的 LoRA。輸出約 160 萬像素、比例跟原圖一樣。</div>
-    </section>
-
-    <section class="group" id="taggerSideBox" hidden>
-      <span class="lbl" data-silk="TAGGER">反推</span>
-      <div class="tgp-kv"><span class="sub">模型</span><span class="tgp-val" id="tgpModelName">WD EVA02-Large v3</span></div>
-      <div>
-        <span class="fader-row"><span class="name">門檻</span><output id="tgpThrOut" class="vfd">0.35</output></span>
-        <input type="range" id="tgpThr" min="0.2" max="0.8" step="0.05" value="0.35" aria-label="門檻">
-      </div>
-      <div>
-        <span class="sub">格式</span>
-        <select id="tgpFmt" aria-label="格式">
-          <option value="auto">自動</option>
-          <option value="tags">Danbooru</option>
-          <option value="prose">英文段落</option>
-        </select>
-      </div>
-      <div class="row gap wrap">
-        <label class="check inline"><input type="checkbox" id="tgpClean" checked> 自動清理</label>
-        <label class="check inline"><input type="checkbox" id="tgpZh" checked> 中文</label>
-      </div>
-    </section>
-
-    <section class="group" id="rembgBox" hidden>
-      <span class="lbl" data-silk="REMBG">去背</span>
-      <div class="tgp-kv">
-        <span class="sub">模型</span>
-        <span class="tgp-val" id="rembgModelName">birefnet.safetensors</span>
-        <span class="tgp-state" id="rembgModelState"></span>
-      </div>
     </section>
   </div>
 
