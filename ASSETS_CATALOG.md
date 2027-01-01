@@ -3,7 +3,7 @@
 > 自动盘点时间：`2027-01-02 00:27`  
 > **链接收录原则**：
 > - **模型 / LoRA**：仅当本地 LoRA 管理器元数据（`.metadata.json` / `.civitai.info`）中可直接提取到有效 Civitai 原始信息时才写入链接；纯本地、自训或无 C 站元数据的条目仅保留名称，不臆造链接。
-> - **ComfyUI 插件**：从各插件 `.git/config` 或 `pyproject.toml` 直接提取 GitHub 官方仓库地址；PaintDeck 内置本地节点标注来源、不虚构仓库。
+> - **ComfyUI 插件**：从各插件 `.git/config` 或 `pyproject.toml` 直接提取 GitHub 官方仓库地址；PaintDeck 内置本地节点统一指向 [aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)。
 
 ## 总览统计
 
@@ -11,8 +11,8 @@
 |---|---:|---:|---:|
 | **LoRA 模型** | 128 | 121 | 7 |
 | **主模型与组件** | 103 | 12 | 91 |
-| **ComfyUI 插件** | 44 | 40 | 4 |
-| **合计** | **275** | **173** | **102** |
+| **ComfyUI 插件** | 44 | 44 | 0 |
+| **合计** | **275** | **177** | **98** |
 
 ---
 
@@ -455,14 +455,14 @@
 
 ---
 
-## 三、ComfyUI 插件清单（共 44 个，含 GitHub 链接 40 个）
+## 三、ComfyUI 插件清单（共 44 个，含 GitHub 链接 44 个）
 
 | # | 插件目录名 | GitHub 仓库链接 |
 |---:|---|---|
-| 1 | `anima_comic_nodes` | —（PaintDeck 内置本地节点） |
-| 2 | `anima_h3_nodes` | —（PaintDeck 内置本地节点） |
-| 3 | `anima_moss_nodes` | —（PaintDeck 内置本地节点） |
-| 4 | `anima_prompt_enhancer` | —（PaintDeck 内置本地节点） |
+| 1 | `anima_comic_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
+| 2 | `anima_h3_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
+| 3 | `anima_moss_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
+| 4 | `anima_prompt_enhancer` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
 | 5 | `cg-image-filter` | [https://github.com/chrisgoringe/cg-image-filter](https://github.com/chrisgoringe/cg-image-filter) |
 | 6 | `ComfyUI-Aaalice-Image-Picker` | [https://github.com/Aaalice233/ComfyUI-Aaalice-Image-Picker](https://github.com/Aaalice233/ComfyUI-Aaalice-Image-Picker) |
 | 7 | `ComfyUI-Aaalice-Nodes` | [https://github.com/Aaalice233/ComfyUI-Aaalice-Nodes](https://github.com/Aaalice233/ComfyUI-Aaalice-Nodes) |
