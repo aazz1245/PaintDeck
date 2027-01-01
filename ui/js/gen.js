@@ -1370,7 +1370,7 @@ function familyUI() {
   }
   // 工作流組：寬高只有文生圖照生成頁；遮罩擴張／柔化、放大模型這些都在工作流裡（「工作流參數」改），生成頁這幾塊沒作用就藏起來
   const cw = fam() === "custom";
-  F("sizeBox").hidden = ["inpaint", "upscale", "strip", "sheet", "outpaint"].includes(S.mode) || (cw && S.mode !== "txt2img");
+  F("sizeBox").hidden = ["inpaint", "upscale", "strip", "sheet", "outpaint", "tagger", "rembg"].includes(S.mode) || (cw && S.mode !== "txt2img");
   F("inpaintBox").hidden = S.mode !== "inpaint" || cw;
   F("upscaleBox").hidden = S.mode !== "upscale" || cw;
   F("denoiseHint").textContent = (q ? MODE_HINT_Q : fam() === "moss" ? MODE_HINT_M : fam() === "krea2" ? MODE_HINT_K : MODE_HINT)[S.mode] || "";
@@ -1555,10 +1555,14 @@ export function syncUpscaleUI() {
     setDockVisible("lora", false);
     setDockVisible("sampler", false);
     setDockVisible("extra", false);
+    if (F("sizeBox")) F("sizeBox").hidden = true;
     if (F("initTagger")) F("initTagger").hidden = true;
     if (F("xyOpen")) F("xyOpen").hidden = true;
     if (F("exportRow")) F("exportRow").hidden = true;
     if (F("presetRow")) F("presetRow").hidden = true;
+  }
+  for (const id of ["sizeReadoutLbl", "sizeVfd", "sizeAspect"]) {
+    if (F(id)) F(id).hidden = isTool;
   }
   if (F("maskEdit")) F("maskEdit").classList.toggle("go", isInpaint);
   F("page-gen")?.classList.toggle("mode-inpaint", isInpaint);

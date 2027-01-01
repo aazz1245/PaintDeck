@@ -58,6 +58,8 @@ test("工具模式（反推／去背）獨立記憶保護與正確串接後端 A
   assert.match(genJs, /if \(S\.mode === "tagger"\)/);
   assert.match(genJs, /if \(S\.mode === "rembg"\)/);
   assert.match(genJs, /mode: "rembg", model: F\("model"\)\?\.value \|\| "", init_image: S\.init\.name/);
+  assert.match(genJs, /F\("sizeBox"\)\.hidden = \["inpaint", "upscale", "strip", "sheet", "outpaint", "tagger", "rembg"\]\.includes\(S\.mode\)/);
+  assert.match(genJs, /for \(const id of \["sizeReadoutLbl", "sizeVfd", "sizeAspect"\]\)/);
 
   assert.match(taggerModeJs, /api\("\/api\/tagger"/);
   assert.match(taggerModeJs, /fetch\("\/api\/pe\/rewrite"/);
