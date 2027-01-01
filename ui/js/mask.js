@@ -1,14 +1,15 @@
-// 局部重繪的遮罩編輯器：在原圖上塗出要重畫的區域，完成後上傳成黑底白色遮罩 PNG
-import { $, $$, toast, uploadFile, openModal, closeModal } from "./util.js";
+// 局部重繪的遮罩編輯器：在原圖上塗出要重畫的區域（支援手動筆刷與 SAM 3.1 AI 自動選區），完成後上傳成黑底白色遮罩 PNG
+import { $, $$, api, toast, uploadFile, openModal, closeModal } from "./util.js";
 
 let base, draw, ctx, stage, cursor, img = null, onDone = null;
-let tool = "brush", drawing = false, last = null, undo = [], scale = 1;
+let tool = "brush", drawing = false, last = null, undo = [], scale = 1, autoBusy = false;
 const keep = new Map(); // 同一張圖再次編輯時保留先前的筆觸
 
 export function open(init, done) {
   onDone = done;
   stage = $("#maskStage"); base = $("#maskBase"); draw = $("#maskDraw"); cursor = $("#maskCursor");
   ctx = draw.getContext("2d");
+  if ($("#maskAutoStatus")) $("#maskAutoStatus").textContent = "";
   openModal("#maskModal");
   img = new Image();
   img.onload = () => {
@@ -52,6 +53,55 @@ function snapshot() {
   if (undo.length > 12) undo.shift();
 }
 
+async function applyAutoMaskDataUrl(dataUrl, additive) {
+  const mImg = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error("讀不到回傳的遮罩圖"));
+    im.src = dataUrl;
+  });
+  snapshot();
+  const tmp = document.createElement("canvas");
+  tmp.width = draw.width; tmp.height = draw.height;
+  const tc = tmp.getContext("2d");
+  tc.drawImage(mImg, 0, 0, draw.width, draw.height);
+  const src = tc.getImageData(0, 0, draw.width, draw.height);
+  const dst = additive ? ctx.getImageData(0, 0, draw.width, draw.height) : ctx.createImageData(draw.width, draw.height);
+  const sd = src.data, dd = dst.data;
+  for (let i = 0; i < sd.length; i += 4) {
+    if (sd[i] >= 128) {
+      dd[i] = 255; dd[i + 1] = 59; dd[i + 2] = 59; dd[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(dst, 0, 0);
+}
+
+async function runAutoMask(overridePrompt) {
+  if (!img || autoBusy) return;
+  const inp = $("#maskAutoPrompt"), btn = $("#maskAutoGo"), st = $("#maskAutoStatus");
+  if (overridePrompt !== undefined && inp) inp.value = overridePrompt;
+  const prompt = (inp?.value || "").trim();
+  if (!prompt) return toast("請先點選預設部位或輸入英文部位詞（例如 legs）", "err");
+  const th = Math.max(0.05, Math.min(0.95, parseFloat($("#maskAutoTh")?.value || "0.35") || 0.35));
+  const additive = !!$("#maskAutoAdd")?.checked;
+  autoBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = "偵測中…"; }
+  if (st) st.textContent = `SAM 3.1 正在偵測「${prompt}」…`;
+  try {
+    const r = await api("/api/mask/auto", { json: { image: img.dataset.name, prompt, threshold: th } });
+    await applyAutoMaskDataUrl(r.data_url, additive);
+    const msg = `已選取 ${r.found} 處（覆蓋 ${r.coverage}%），可用筆刷／橡皮擦微調`;
+    if (st) st.textContent = msg;
+    toast(msg, "ok");
+  } catch (e) {
+    if (st) st.textContent = e.message;
+    toast(e.message, "err");
+  } finally {
+    autoBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "自動生成遮罩"; }
+  }
+}
+
 function init() {
   const st = $("#maskStage");
   st.addEventListener("pointerdown", (e) => {
@@ -91,8 +141,17 @@ function init() {
     c.globalCompositeOperation = "destination-out"; c.drawImage(draw, 0, 0);
     ctx.globalCompositeOperation = "copy"; ctx.drawImage(t, 0, 0); ctx.globalCompositeOperation = "source-over";
   };
+  $("#maskAutoPresets")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-p]"); if (!b) return;
+    runAutoMask(b.dataset.p);
+  });
+  $("#maskAutoGo")?.addEventListener("click", () => runAutoMask());
+  $("#maskAutoPrompt")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); runAutoMask(); }
+  });
   document.addEventListener("keydown", (e) => {
     if ($("#maskModal").hidden) return;
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
     if (e.key === "z" && e.ctrlKey) { e.preventDefault(); $("#maskUndo").click(); }
     if (e.key === "[") { $("#maskSize").value = Math.max(4, +$("#maskSize").value - 10); sizeCursor(); }
     if (e.key === "]") { $("#maskSize").value = Math.min(300, +$("#maskSize").value + 10); sizeCursor(); }

@@ -101,7 +101,8 @@ pub async fn call_api(app: &Shared, method: &str, path: &str, query: &Value, bod
 
 /// 家族預設（anima-tools.js withDefaults 的 Rust 版；寬高由助手自己決定）
 pub fn family_defaults(fam: &str, model: &str, anima_neg: &str) -> Map<String, Value> {
-    let turbo = model.to_lowercase().contains("turbo");
+    let turbo = model.to_lowercase().contains("turbo")
+        || (fam == KREA2 && crate::families::is_krea2_turbo_name(model));
     let (steps, cfg, sampler, scheduler, neg) = match fam {
         MOSS if turbo => (10, 1.0, "euler", "simple", String::new()),
         MOSS => (25, 3.0, "euler", "sgm_uniform", MOSS_NEG.to_string()),
@@ -158,7 +159,18 @@ pub fn match_family<'a>(names: &'a [(String, String)], want: &str) -> Option<&'a
     let w = want.to_lowercase();
     let fam = if w.contains("qwen") { QWEN21 } else if w.contains("moss") { MOSS } else if w.contains("krea") { KREA2 } else if w.contains("anima") { ANIMA } else if ["sdxl", "noob", "illustrious", "pony"].iter().any(|k| w.contains(k)) { SDXL } else { return None };
     let of: Vec<&(String, String)> = names.iter().filter(|(_, f)| f == fam).collect();
-    of.iter().find(|(n, _)| n.to_lowercase().contains("turbo")).or(of.first()).copied()
+    if fam == KREA2 {
+        if let Some(hit) = of.iter().find(|(n, _)| {
+            let l = n.to_lowercase();
+            l.contains("uwu") && l.contains("3.1")
+        }) {
+            return Some(*hit);
+        }
+    }
+    of.iter()
+        .find(|(n, f)| n.to_lowercase().contains("turbo") || (f == KREA2 && crate::families::is_krea2_turbo_name(n)))
+        .or(of.first())
+        .copied()
 }
 
 pub(super) async fn models(app: &Shared) -> Result<(Vec<(String, String)>, String), String> {
@@ -545,6 +557,12 @@ mod tests {
         assert_eq!((mt["steps"].clone(), mt["cfg"].clone(), mt["sampler"].clone(), mt["scheduler"].clone(), mt["negative"].clone()), (json!(10), json!(1.0), json!("euler"), json!("simple"), json!("")));
         let mb = family_defaults(MOSS, "OneObsession_BASE_v2-INT8.safetensors", "neg");
         assert_eq!((mb["steps"].clone(), mb["cfg"].clone(), mb["sampler"].clone(), mb["scheduler"].clone()), (json!(25), json!(3.0), json!("euler"), json!("sgm_uniform")));
+        let ku1 = family_defaults(KREA2, "Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors", "neg");
+        assert_eq!((ku1["steps"].clone(), ku1["cfg"].clone(), ku1["sampler"].clone(), ku1["scheduler"].clone()), (json!(8), json!(1.0), json!("euler"), json!("simple")));
+        let ku2 = family_defaults(KREA2, "Krea2 Anime_cgi_semireal  UWUv3_.safetensors", "neg");
+        assert_eq!((ku2["steps"].clone(), ku2["cfg"].clone(), ku2["sampler"].clone(), ku2["scheduler"].clone()), (json!(8), json!(1.0), json!("euler"), json!("simple")));
+        let kr = family_defaults(KREA2, "krea2_anime_tuned_raw_fp8_scaled.safetensors", "neg");
+        assert_eq!((kr["steps"].clone(), kr["cfg"].clone()), (json!(30), json!(4.0)));
     }
 
     #[test]
@@ -556,5 +574,15 @@ mod tests {
         assert_eq!(match_family(&l, "Qwen 2.1").map(|x| x.0.as_str()), Some("qwen\\Qwen-Image-2.1-Turbo.safetensors"));
         assert_eq!(match_family(&l, "MOSS-Image").map(|x| x.0.as_str()), Some("moss.safetensors"));
         assert!(match_family(&l, "flux").is_none());
+        let lk = vec![
+            ("krea2_anime_tuned_raw_fp8_scaled.safetensors".to_string(), KREA2.to_string()),
+            ("krea2_anime_tuned_turbo_fp8_scaled.safetensors".to_string(), KREA2.to_string()),
+            ("Krea2 Anime_cgi_semireal  UWUv3_.safetensors".to_string(), KREA2.to_string()),
+            ("Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors".to_string(), KREA2.to_string()),
+        ];
+        assert_eq!(
+            match_family(&lk, "Krea 2").map(|x| x.0.as_str()),
+            Some("Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors")
+        );
     }
 }

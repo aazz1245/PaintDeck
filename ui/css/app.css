@@ -1029,6 +1029,23 @@ input.flip-in.go { animation: flipit .28s ease-in-out; }
 .mask-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--case); flex-wrap: wrap; box-shadow: 0 3px 0 var(--case-lo); z-index: 1; }
 .mask-bar > b { font: 800 14px var(--f-ui); }
 .mask-bar input[type=range] { width: 160px; }
+.mask-auto-bar { display: flex; align-items: center; gap: 8px; padding: 7px 14px; background: var(--case-hi, var(--case)); border-top: 1px solid var(--groove); box-shadow: 0 2px 0 var(--case-lo); flex-wrap: wrap; z-index: 1; }
+.mask-auto-bar .chips { margin: 0; gap: 4px; }
+.mask-auto-bar #maskAutoPrompt { width: 220px; min-width: 140px; flex: 0 1 220px; }
+.mask-auto-bar #maskAutoTh { width: 64px; }
+.mask-auto-bar #maskAutoStatus { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page-gen.mode-inpaint #initBox .row { align-items: center; }
+#page-gen.mode-inpaint #maskEdit.go { font-weight: 700; }
+
+/* 畫風識別工作台（ComfyUI-RefStyleLoRA）滿版嵌入頁 */
+#page-refstyle.on { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.refstyle-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; overflow: hidden; }
+.refstyle-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--groove); background: var(--case); flex-wrap: wrap; }
+.refstyle-bar > b { font: 800 13px var(--f-ui); }
+.refstyle-bar #refstyleStatus.err { color: #d9534f; }
+.refstyle-empty { flex: 1; display: grid; place-items: center; padding: 24px; text-align: center; }
+.refstyle-empty-box { max-width: 460px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.refstyle-frame { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: #0f172a; }
 .mask-stage { position: relative; flex: 1; overflow: hidden; display: grid; place-items: center; cursor: none; touch-action: none; }
 .mask-stage canvas { position: absolute; }
 #maskDraw { opacity: .55; }
@@ -1106,6 +1123,8 @@ input.flip-in.go { animation: flipit .28s ease-in-out; }
 /* ---------- 修正（實際畫面調整） ---------- */
 .lbl .tools select { max-width: 112px; }
 #sizeInputs input { flex: 1; min-width: 0; width: auto; }
+.size-tiers { width: 100%; }
+.size-tiers button { flex: 1; padding: 3px 6px; font-size: 11.5px; }
 .card .badge { align-self: flex-start; }
 
 /* 設定頁：自訂系統提示詞 */

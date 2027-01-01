@@ -4,19 +4,49 @@ let snapshot = null, scanSeq = 0, dirty = false, working = false, reportId = nul
 const downloads = new Set();
 const statuses = {running:"進行中",success:"完成",error:"失敗",unknown:"結果未確認",cancelled:"已取消"};
 const validId = (id) => typeof id === "string" && /^diag-[a-zA-Z0-9-]{1,74}$/.test(id);
+const DISMISSED_KEY = "anima_diag_dismissed_v1";
+const DISMISSED_MAX = 200;
+let dismissedMem = [];
+
+function loadDismissed() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]");
+      if (Array.isArray(raw)) dismissedMem = raw.filter(validId).slice(-DISMISSED_MAX);
+    }
+  } catch { /* ignore storage errors */ }
+  return dismissedMem;
+}
+function isDismissed(id) {
+  return validId(id) && loadDismissed().includes(id);
+}
+function dismissIds(ids) {
+  const list = loadDismissed().slice();
+  for (const id of ids || []) {
+    if (!validId(id)) continue;
+    const idx = list.indexOf(id);
+    if (idx >= 0) list.splice(idx, 1);
+    list.push(id);
+  }
+  dismissedMem = list.slice(-DISMISSED_MAX);
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissedMem));
+  } catch { /* ignore storage errors */ }
+}
 
 function controls() {
   for (const id of ["diagSave","diagClean","diagClear"]) if ($("#"+id)) $("#"+id).disabled = working || !snapshot?.available;
   for (const id of ["diagSuccess","diagError","diagCap"]) if ($("#"+id)) $("#"+id).disabled = working;
 }
-function notice(id, text) {
+function notice(id, text, dismissList) {
   if (!validId(id)) return;
   const box = $("#diagNotice");
+  const targets = Array.isArray(dismissList) && dismissList.length ? dismissList : [id];
   box.hidden = false;
   box.replaceChildren(el("span",{class:"grow"},text),
     el("button",{class:"akey sm",type:"button",onclick:()=>download(id)},"下載診斷包"),
     el("button",{class:"akey sm",type:"button",onclick:()=>report(id)},"結果不符"),
-    el("button",{class:"minikey",type:"button","aria-label":"關閉",onclick:()=>{box.hidden=true;}},"×"));
+    el("button",{class:"minikey",type:"button","aria-label":"關閉",onclick:()=>{dismissIds(targets);box.hidden=true;}},"×"));
 }
 export function onEvent(m) {
   if (m.status === "error" || m.state === "error" || m.phase === "error" || m.event?.kind === "error") {
@@ -137,7 +167,7 @@ export function init() {
   });
   controls();
   scan().then(()=>{
-    const previous=snapshot?.records?.find(r=>r.status === "unknown" && !r.active);
-    if (previous) notice(previous.id,"有尚未確認結果的操作，可下載診斷包協助查修。");
+    const unseen=(snapshot?.records||[]).filter(r=>r.status === "unknown" && !r.active && !isDismissed(r.id));
+    if (unseen.length) notice(unseen[0].id,"有尚未確認結果的操作，可下載診斷包協助查修。",unseen.map(r=>r.id));
   });
 }

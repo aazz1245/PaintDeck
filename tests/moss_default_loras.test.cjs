@@ -29,7 +29,8 @@ function makeHarness(customLoras) {
     { name: "moss\\Moss-nai5-其三.safetensors", family: "moss", title: "Moss/Anima-油画湿润厚涂二次元（nai5其三）" },
     { name: "moss\\MossKrea2Lzzyhale_mossBaseV2Preview.safetensors", family: "moss", title: "[Moss/Krea2]LzzyHale style" },
     { name: "moss\\custom_other.safetensors", family: "moss", title: "Custom MOSS" },
-    { name: "krea2\\krea2_auroraNostalgia(极光旧梦)-AURORAL-1.1.safetensors", family: "krea2", title: "极光旧梦" },
+    { name: "krea2\\功能性\\krea2-masterpieces-v51.safetensors", family: "krea2", title: "Aesthetic Quality Modifiers - Masterpiece" },
+    { name: "krea2\\游戏风格\\krea2E9A38EE6A0BCE6A2A6E5B9BBE69F94.d0a4c5ee179e1569b89dca4b6cf112ce.safetensors", family: "krea2", title: "Moss/Krea2/Anima-光影-梦幻柔光（nai5其五）" },
   ];
 
   const S = { mode: "txt2img", loras: [], family: undefined, promptFamily: undefined };
@@ -133,11 +134,16 @@ test("已有啟用的 MOSS LoRA 時不強行覆蓋使用者選擇；切換離 MO
   h.choose("OneObsession_BASE_v2-INT8.safetensors");
   assert.equal(h.S.loras.length, 5);
 
-  // 切到 Krea 2 → 自動移除 5 個預設 MOSS LoRA 並掛入 Krea 2 預設 LoRA
+  // 切到 Krea 2 → 自動移除 5 個預設 MOSS LoRA 並掛入 Krea 2 預設雙 LoRA（品質 1.0 + 夢幻柔光 0.8）
   h.choose("krea2_turbo_fp8_scaled.safetensors");
   assert.equal(h.S.loras.some((x) => h.isMossDefaultLora(x.name)), false);
-  assert.equal(h.S.loras.length, 1);
-  assert.match(h.S.loras[0].name, /auroraNostalgia/i);
+  assert.deepEqual(
+    Array.from(h.S.loras, (x) => ({ name: x.name, strength: x.strength })),
+    [
+      { name: "krea2\\功能性\\krea2-masterpieces-v51.safetensors", strength: 1 },
+      { name: "krea2\\游戏风格\\krea2E9A38EE6A0BCE6A2A6E5B9BBE69F94.d0a4c5ee179e1569b89dca4b6cf112ce.safetensors", strength: 0.8 },
+    ]
+  );
 
   // 再切回 MOSS → 自動移除 Krea 2 預設並恢復 5 個 MOSS 預設
   h.choose("OneObsession_BASE_v2-INT8.safetensors");

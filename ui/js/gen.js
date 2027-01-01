@@ -28,10 +28,61 @@ export { refs };
 import * as imgmeta from "./imgmeta.js";
 import { refreshGenNode } from "./nodes.js";
 
-const SIZES = [
-  ["直 1024×1536", 1024, 1536], ["直 832×1216", 832, 1216], ["直 896×1152", 896, 1152], ["方 1024×1024", 1024, 1024],
-  ["橫 1216×832", 1216, 832], ["橫 1536×1024", 1536, 1024], ["寬 1344×768", 1344, 768],
-];
+const SIZE_TIERS = {
+  "1mp": [
+    ["直 1024×1536", 1024, 1536], ["直 832×1216", 832, 1216], ["直 896×1152", 896, 1152], ["方 1024×1024", 1024, 1024],
+    ["橫 1216×832", 1216, 832], ["橫 1536×1024", 1536, 1024], ["寬 1344×768", 1344, 768],
+  ],
+  "2mp": [
+    ["直 1152×1728", 1152, 1728], ["直 1248×1664", 1248, 1664], ["方 1408×1408", 1408, 1408],
+    ["橫 1664×1248", 1664, 1248], ["橫 1728×1152", 1728, 1152], ["寬 1920×1088", 1920, 1088],
+  ],
+  "4mp": [
+    ["直 1664×2496", 1664, 2496], ["直 1728×2304", 1728, 2304], ["方 2048×2048", 2048, 2048],
+    ["橫 2304×1728", 2304, 1728], ["橫 2496×1664", 2496, 1664], ["寬 2688×1536", 2688, 1536],
+  ],
+};
+const SIZES = SIZE_TIERS["1mp"];
+let sizeTier = "1mp";
+
+function tierForSize(w, h) {
+  for (const [tier, list] of Object.entries(SIZE_TIERS)) {
+    if (list.some(([, tw, th]) => tw === w && th === h)) return tier;
+  }
+  return null;
+}
+
+function renderSizeChips(tier = sizeTier) {
+  sizeTier = SIZE_TIERS[tier] ? tier : "1mp";
+  const tabs = F("sizeTierTabs");
+  if (tabs) {
+    tabs.querySelectorAll("button[data-tier]").forEach((b) => {
+      const on = b.dataset.tier === sizeTier;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+  const chips = F("sizeChips");
+  if (!chips) return;
+  chips.replaceChildren(...SIZE_TIERS[sizeTier].map(([label, w, h]) => el("button", {
+    class: "chip",
+    type: "button",
+    "data-w": w,
+    "data-h": h,
+    onclick: () => {
+      if (S.mode === "img2img" && !F("autoSize").checked && +F("width").value === w && +F("height").value === h) {
+        F("width").value = "";
+        F("height").value = "";
+      } else {
+        if (S.mode === "img2img" && F("autoSize").checked) F("autoSize").checked = false;
+        F("width").value = w;
+        F("height").value = h;
+      }
+      syncSize({ keepTier: true });
+      save();
+    },
+  }, label)));
+}
 const SNIPPETS = {
   "品質與評級": ["masterpiece, best quality", "safe", "sensitive", "nsfw", "explicit"],
   "光影": ["backlighting", "sunlight", "light rays", "volumetric lighting", "cinematic lighting", "lens flare", "rim lighting", "soft lighting", "dramatic lighting", "night, moonlight", "golden hour"],
@@ -61,7 +112,34 @@ const MODE_HINT_Q = {
 // MOSS 圖生圖（2026-10-17 實測 E:\AI\moss_test\exp_replace.py）：0.7 構圖、姿勢幾乎不變但畫風改不動；0.85 整張重畫、構圖也換掉
 const MODE_HINT_M = {
   img2img: "0.5～0.7 保留構圖和姿勢、改細節和光線；0.8 以上幾乎整張重畫（構圖會跑掉）",
+  inpaint: "MOSS 一般遮罩重繪約 0.65～0.85；建議優先使用 MOSS AnyPaint 專用重繪",
 };
+const MODE_HINT_K = {
+  img2img: "0.35～0.55 保留構圖與人物精修；0.65 以上大幅重畫",
+  inpaint: "Krea 2 一般遮罩重繪約 0.65～0.85；建議優先使用 Krea 2 AnyPaint 專用重繪",
+};
+// Anima / Krea 2 / MOSS 三家族統一局部重繪專用引擎設定（前端共用 dedicated / latent 兩檔視圖）
+const INPAINT_DEDICATED = {
+  anima: {
+    label: "Anima LLLite 專用重繪（推薦）",
+    backend: "lllite",
+    kind: "lllite",
+    hint: "Anima LLLite 重繪：固定重繪 1.0，自動套用 inpainting-v2 鎖定遮罩外原圖；只需調整遮罩擴張與邊緣柔化。",
+  },
+  krea2: {
+    label: "Krea 2 AnyPaint 專用重繪（推薦）",
+    backend: "anypaint",
+    kind: "anypaint",
+    hint: "Krea 2 AnyPaint：自動掛載 AnyPaint LoRA、非遮罩區像素級鎖定（重繪固定 1.0，推薦 8 步 CFG 1）。提示詞請寫修改後的完整畫面描述。",
+  },
+  moss: {
+    label: "MOSS AnyPaint 專用重繪（推薦）",
+    backend: "anypaint",
+    kind: "anypaint",
+    hint: "MOSS AnyPaint：自動掛載 AnyPaint LoRA、非遮罩區像素級鎖定（重繪固定 1.0）。提示詞請寫修改後的完整畫面描述（含新服裝／絲襪）。",
+  },
+};
+const normalizeIpMethod = (v) => (v === "latent" ? "latent" : "dedicated");
 // Noct Q 作者附的負面提示詞（只有 CFG > 1 才有作用）
 const QWEN_NEG = "artifacts, gpt-image, washed-out colors, low quality, low resolution, AI slop, deviantart, sloppy lines, rough sketch, blurry, indistinct, missing fingers, badly drawn hands, wrong number of fingers";
 // Noct Q Anime 作者附的負面詞：多了 photograph、photorealistic，免得畫成照片
@@ -219,20 +297,14 @@ export function init() {
     setMode(b.dataset.mode);
   });
 
-  // 尺寸
-  const chips = F("sizeChips");
-  for (const [label, w, h] of SIZES) chips.append(el("button", { class: "chip", "data-w": w, "data-h": h, onclick: () => {
-    if (S.mode === "img2img" && !F("autoSize").checked && +F("width").value === w && +F("height").value === h) {
-      F("width").value = "";
-      F("height").value = "";
-    } else {
-      if (S.mode === "img2img" && F("autoSize").checked) F("autoSize").checked = false;
-      F("width").value = w;
-      F("height").value = h;
-    }
-    syncSize();
-    save();
-  } }, label));
+  // 尺寸（統一 1MP / 2MP / 4MP 解析度檔位）
+  renderSizeChips(sizeTier);
+  F("sizeTierTabs")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tier]");
+    if (!b || b.dataset.tier === sizeTier) return;
+    renderSizeChips(b.dataset.tier);
+    syncSize({ keepTier: true });
+  });
   F("swapWH").onclick = () => { [F("width").value, F("height").value] = [F("height").value, F("width").value]; syncSize(); save(); };
   if (F("clearSize")) F("clearSize").onclick = () => {
     F("width").value = "";
@@ -241,15 +313,7 @@ export function init() {
     syncSize();
     save();
   };
-  F("khSizes")?.addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-w][data-h]");
-    if (!b) return;
-    F("width").value = +b.dataset.w;
-    F("height").value = +b.dataset.h;
-    syncSize();
-    save();
-  });
-  ["width", "height"].forEach((id) => F(id).addEventListener("input", syncSize));
+  ["width", "height"].forEach((id) => F(id).addEventListener("input", () => syncSize()));
   F("autoSize").onchange = () => { syncSize(); save(); };
 
   // 片段（內建＋我的片段）
@@ -320,7 +384,7 @@ export function init() {
   taglib.init({ box: F("tagLib"), btn: F("tagLibBtn"), main: F("prompt"), watch: [F("promptSecs"), F("negative").parentElement] });
 
   // 滑桿數值顯示
-  const outs = [["denoise", "denoiseOut"], ["ipGrow", "ipGrowOut"], ["ipBlur", "ipBlurOut"], ["ipPad", "ipPadOut"], ["upDenoise", "upDenoiseOut"],
+  const outs = [["denoise", "denoiseOut"], ["ipGrow", "ipGrowOut"], ["ipBlur", "ipBlurOut"], ["ipAnyBoundary", "ipAnyBoundaryOut"], ["ipPad", "ipPadOut"], ["upDenoise", "upDenoiseOut"],
     ["upSamDenoise", "upSamDenoiseOut"], ["upSamHandDenoise", "upSamHandDenoiseOut"], ["upNvIntensity", "upNvIntensityOut"], ["upNvOutputMix", "upNvOutputMixOut"], ["upNvLocalTone", "upNvLocalToneOut"], ["upNvLocalStruct", "upNvLocalStructOut"],
     ["hiresScale", "hiresScaleOut"], ["hiresDenoise", "hiresDenoiseOut"], ["ctrlStr", "ctrlStrOut"], ["ctrlEnd", "ctrlEndOut"], ["stripDenoise", "stripDenoiseOut"],
     ["opFeather", "opFeatherOut"], ["detailDenoise", "detailDenoiseOut"]];
@@ -352,8 +416,15 @@ export function init() {
   F("mossEdit").onchange = (e) => setMossEdit(e.target.checked);
   if (F("refMossFormat")) F("refMossFormat").onchange = () => { modelHint(); save(); };
   if (F("refMossMount")) F("refMossMount").onclick = () => mountMossEditLora();
-  F("ipMethod").onchange = () => { F("denoise").value = F("ipMethod").value === "lllite" ? 1 : 0.75; F("denoiseOut").textContent = F("denoise").value; save(); };
-  F("ipArea").onchange = () => { F("ipPadRow").hidden = F("ipArea").value !== "masked"; save(); };
+  F("ipMethod").onchange = () => {
+    const v = normalizeIpMethod(F("ipMethod").value);
+    F("ipMethod").value = v;
+    F("denoise").value = v === "dedicated" ? 1 : 0.75;
+    F("denoiseOut").textContent = F("denoise").value;
+    syncInpaintUI();
+    save();
+  };
+  F("ipArea").onchange = () => { syncInpaintUI(); save(); };
   F("upRefine").onchange = () => { F("upRefineRow").hidden = !F("upRefine").checked; syncUpscaleUI(); save(); };
   for (const id of ["upModelOn", "upSamOn", "upSamHandOn", "upNvOn", "upNvStyle"]) F(id)?.addEventListener("change", () => { syncUpscaleUI(); save(); });
   if (F("upSamPrompt")) {
@@ -597,7 +668,7 @@ function fillKrea2HybridModels(m) {
   const fams = m.unet_family || {};
   const krea2 = (m.unets || []).filter((x) => fams[x] === "krea2");
   const saved = store.get("modeForms", {})?.krea2_hybrid || store.get("form", {}) || {};
-  const fillOne = (id, preferRe) => {
+  const fillOne = (id, prefers) => {
     const sel = F(id);
     if (!sel) return;
     const want = sel.value || pendingSel[id] || saved[id] || "";
@@ -605,13 +676,14 @@ function fillKrea2HybridModels(m) {
     for (const x of krea2) sel.append(el("option", { value: x }, x.replace(/\.safetensors$/, "")));
     if (want && krea2.includes(want)) sel.value = want;
     else {
-      const auto = krea2.find((x) => preferRe.test(x)) || krea2[0] || "";
+      const fns = Array.isArray(prefers) ? prefers : [prefers];
+      const auto = fns.map((fn) => krea2.find(fn)).find(Boolean) || krea2[0] || "";
       if (auto) sel.value = auto;
     }
     delete pendingSel[id];
   };
-  fillOne("khRawModel", /raw/i);
-  fillOne("khTurboModel", /turbo/i);
+  fillOne("khRawModel", [(x) => /(^|[^a-z0-9])raw([^a-z0-9]|$)/i.test(x), (x) => !isKrea2TurboModel(x, "krea2")]);
+  fillOne("khTurboModel", [(x) => isKrea2KeyVisualTurbo(x), (x) => /turbo/i.test(x), (x) => isKrea2TurboModel(x, "krea2")]);
 }
 
 // 加了外部模型資料夾、ComfyUI 還沒讀到：提醒重開（後端 model_dirs::pending_restart）。「不要再提醒」只記這一組資料夾，之後又加新的會再提醒
@@ -864,7 +936,18 @@ function fillSelect(sel, items, want) {
   else if (items.includes(want)) sel.value = want;
 }
 
-function isTurboModel() { return /turbo/i.test(F("model").value || ""); }
+function isTurboModel() {
+  const m = F("model").value || "";
+  return isKrea2TurboModel(m, fam());
+}
+function isKrea2TurboModel(name, family) {
+  const m = String(name || "");
+  if (/turbo/i.test(m)) return true;
+  if (app.state?.models?.unet_turbo?.[m]) return true;
+  const f = family ?? app.state?.models?.unet_family?.[m];
+  return f === "krea2" && /uwu/i.test(m) && !/(^|[^a-z0-9])raw([^a-z0-9]|$)/i.test(m);
+}
+const isKrea2KeyVisualTurbo = (name = F("model")?.value) => /krea2[_ ]anime[_ ]key[_ ]visual[_ ]turbo/i.test(String(name || ""));
 // 官方 Qwen-Image-2.1-Turbo（完整模型，或掛官方 Turbo LoRA）：後端用官方 8 步排程（graphs::is_official_qwen21_turbo）
 const OFFICIAL_TURBO = /qwen[_-]image[_-]2\.1[_-]turbo/i;
 function isOfficialTurbo() {
@@ -892,11 +975,16 @@ const KREA2_DEFAULTS = {
   sampler: "euler",
   scheduler: "simple",
   loras: [
-    { name: "krea2\\krea2_auroraNostalgia(极光旧梦)-AURORAL-1.1.safetensors", strength: 1 },
+    { name: "krea2\\功能性\\krea2-masterpieces-v51.safetensors", strength: 1, title: "Aesthetic Quality Modifiers - Masterpiece" },
+    { name: "krea2\\游戏风格\\krea2E9A38EE6A0BCE6A2A6E5B9BBE69F94.d0a4c5ee179e1569b89dca4b6cf112ce.safetensors", strength: 0.8, title: "Moss/Krea2/Anima-光影-梦幻柔光（nai5其五）" },
   ],
 };
 const normLoraKey = (n) => String(n || "").replace(/\\/g, "/").toLowerCase();
-const isKrea2DefaultLora = (name) => KREA2_DEFAULTS.loras.some((d) => normLoraKey(d.name) === normLoraKey(name));
+const isKrea2DefaultLora = (name) => {
+  const k = normLoraKey(name);
+  const b = baseName(name).toLowerCase();
+  return KREA2_DEFAULTS.loras.some((d) => normLoraKey(d.name) === k || baseName(d.name).toLowerCase() === b);
+};
 
 const MOSS_DEFAULT_LORAS = [
   { name: "moss\\moss_context_detaile_tweaker_20261018_rank2.safetensors", strength: 0.6, title: "Moss detail tweaker" },
@@ -947,8 +1035,10 @@ function applyKrea2DefaultLoras() {
   if (hasKrea2) return;
   let changed = false;
   for (const d of KREA2_DEFAULTS.loras) {
-    const found = avail.find((x) => normLoraKey(x.name) === normLoraKey(d.name))
-      || avail.find((x) => x.family === "krea2" && /auroranostalgia|极光旧梦|極光舊夢/i.test(x.name));
+    const wantKey = normLoraKey(d.name);
+    const wantBase = baseName(d.name).toLowerCase();
+    const found = avail.find((x) => normLoraKey(x.name) === wantKey)
+      || avail.find((x) => x.family === "krea2" && baseName(x.name).toLowerCase() === wantBase);
     if (!found) continue;
     if (S.loras.some((x) => normLoraKey(x.name) === normLoraKey(found.name))) continue;
     const info = loras.getLoraInfo?.(found.name);
@@ -958,7 +1048,10 @@ function applyKrea2DefaultLoras() {
       name: found.name,
       strength: d.strength,
       enabled: true,
-      title: found.title || info?.title || baseName(found.name),
+      title: found.title || info?.title || d.title || baseName(found.name),
+      min: found.min,
+      max: found.max,
+      slider: found.slider,
       triggers,
     });
     changed = true;
@@ -1005,12 +1098,18 @@ function modelDefaults() {
     applyMossDefaultLoras();
   }
   else if (fam() === "qwen21") { F("steps").value = isOfficialTurbo() ? 8 : isTurboModel() ? 6 : 25; F("cfg").value = isOfficialTurbo() || isTurboModel() ? 1 : 3; }
-  // Krea 2 Turbo：預設套用 1024×1536、8 步、CFG 1、euler＋simple 與預設極光舊夢 LoRA
+  // Krea 2 Turbo：文生圖預設 1024×1536、8 步、CFG 1、euler＋simple；圖生圖二採預設 10 步、CFG 1、denoise 0.45、euler＋beta
   else if (fam() === "krea2") {
-    F("steps").value = isTurboModel() ? KREA2_DEFAULTS.steps : 30;
-    F("cfg").value = isTurboModel() ? KREA2_DEFAULTS.cfg : 4;
+    const kTurbo = isTurboModel();
+    const kImg2Img = kTurbo && S.mode === "img2img";
+    F("steps").value = kImg2Img ? 10 : kTurbo ? KREA2_DEFAULTS.steps : 30;
+    F("cfg").value = kTurbo ? KREA2_DEFAULTS.cfg : 4;
     pick("sampler", KREA2_DEFAULTS.sampler);
-    pick("scheduler", KREA2_DEFAULTS.scheduler);
+    pick("scheduler", kImg2Img ? "beta" : KREA2_DEFAULTS.scheduler);
+    if (kImg2Img && F("denoise")) {
+      F("denoise").value = 0.45;
+      if (F("denoiseOut")) F("denoiseOut").textContent = "0.45";
+    }
     if (F("width") && F("height") && S.mode !== "img2img") {
       F("width").value = KREA2_DEFAULTS.width;
       F("height").value = KREA2_DEFAULTS.height;
@@ -1069,7 +1168,9 @@ function modelHint() {
       "擅長排版和畫字（中英文都行），提示詞用完整句子描述；要畫的字放在引號裡。不支援 Anima 的 LoRA、構圖控制。")
     : fam() === "krea2"
     ? (isTurboModel()
-      ? "Krea 2 Turbo：8 步、CFG 1、euler＋simple（ComfyUI 官方範本；負面提示詞無效）。寫實照片、插畫、各種畫風都行，提示詞用英文完整句子描述畫面。可以疊 Krea 2 的 LoRA（官方畫風 LoRA 要寫觸發詞）。"
+      ? (isKrea2KeyVisualTurbo()
+        ? "Krea 2 Turbo（Anime Key Visual INT8）：文生圖 8 步、圖生圖二採 10 步（denoise 0.45、euler＋beta）、CFG 1、qwen_image_vae（負面提示詞無效，全場景預設 Krea 2 Turbo 底模）。"
+        : "Krea 2 Turbo：8 步、CFG 1、euler＋simple（ComfyUI 官方範本；負面提示詞無效）。寫實照片、插畫、各種畫風都行，提示詞用英文完整句子描述畫面。可以疊 Krea 2 的 LoRA（官方畫風 LoRA 要寫觸發詞）。")
       : "Krea 2 Raw（沒蒸餾的底模，多半拿來練 LoRA）：先用 30 步、CFG 4，負面提示詞有效。日常出圖建議換 Turbo。")
     : fam() === "sdxl"
     ? (isFastSdxl()
@@ -1223,7 +1324,7 @@ function familyUI() {
   if (F("ctrlMossRow")) F("ctrlMossRow").hidden = true;
   fillControlModels();
   F("hiresBox").hidden = true;
-  F("ipMethodRow").hidden = noLllite;
+  syncInpaintUI();
   const canRef = q || fam() === "moss" || fam() === "krea2";
   F("refFamilyWarn").hidden = canRef || fam() === "custom" || S.mode !== "multiref";
   if (F("refMossRow")) {
@@ -1243,7 +1344,7 @@ function familyUI() {
   F("sizeBox").hidden = ["inpaint", "upscale", "strip", "sheet", "outpaint"].includes(S.mode) || (cw && S.mode !== "txt2img");
   F("inpaintBox").hidden = S.mode !== "inpaint" || cw;
   F("upscaleBox").hidden = S.mode !== "upscale" || cw;
-  F("denoiseHint").textContent = (q ? MODE_HINT_Q : fam() === "moss" ? MODE_HINT_M : MODE_HINT)[S.mode] || "";
+  F("denoiseHint").textContent = (q ? MODE_HINT_Q : fam() === "moss" ? MODE_HINT_M : fam() === "krea2" ? MODE_HINT_K : MODE_HINT)[S.mode] || "";
   F("mossEditRow").hidden = !(fam() === "moss" && S.mode === "img2img");
   if (editOn()) F("denoiseHint").textContent = "照指令改圖：輸入圖只當參考，從空白重畫（重繪固定 1）。提示詞寫要怎麼改，例如「把外套改成紅色，其他保持不變」。";
   pe.refreshTask();
@@ -1291,15 +1392,31 @@ export function initModeDefaults(mode) {
     if (app.state?.models) fillKrea2HybridModels(app.state.models);
     applyKrea2DefaultLoras();
   } else if (mode === "inpaint") {
+    const spec = INPAINT_DEDICATED[fam()];
+    if (F("ipMethod")) F("ipMethod").value = spec ? "dedicated" : "latent";
     if (fam() === "qwen21") F("denoise").value = 0.9;
-    else if (fam() === "anima" && F("ipMethod")?.value === "lllite") F("denoise").value = 1;
+    else if (spec) F("denoise").value = 1;
     else F("denoise").value = 0.75;
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
+    if (F("ipAnyBoundary")) F("ipAnyBoundary").value = "32";
+    if (F("ipAnyBoundaryOut")) F("ipAnyBoundaryOut").textContent = "32";
   } else if (mode === "img2img") {
     if (F("autoSize")) F("autoSize").checked = false;
     if (F("width")) F("width").value = "";
     if (F("height")) F("height").value = "";
-    if (fam() === "qwen21") F("denoise").value = 1;
+    if (fam() === "krea2") {
+      const krea2List = (app.state?.models?.unets || []).filter((x) => app.state?.models?.unet_family?.[x] === "krea2");
+      const kvTurbo = krea2List.find((x) => isKrea2KeyVisualTurbo(x));
+      if (kvTurbo && [...(F("model")?.options || [])].some((o) => o.value === kvTurbo)) F("model").value = kvTurbo;
+      if (isTurboModel()) {
+        F("steps").value = 10;
+        F("cfg").value = 1;
+        F("denoise").value = 0.45;
+        pick("sampler", "euler");
+        pick("scheduler", "beta");
+        modelHint();
+      }
+    } else if (fam() === "qwen21") F("denoise").value = 1;
     else if (!(num("denoise") < 1)) F("denoise").value = 0.6;
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
   } else if (mode === "upscale") {
@@ -1347,9 +1464,34 @@ export function onShow() {
   promptx.refresh?.();
 }
 
+export function syncInpaintUI() {
+  const isInpaint = S.mode === "inpaint";
+  const f = fam(), cw = f === "custom";
+  const spec = cw ? null : (INPAINT_DEDICATED[f] || null);
+  const sel = F("ipMethod");
+  if (sel) {
+    const opt = F("ipDedicatedOpt") || sel.querySelector('option[value="dedicated"]');
+    if (opt && spec) opt.textContent = spec.label;
+    sel.value = normalizeIpMethod(sel.value);
+  }
+  if (F("ipMethodRow")) F("ipMethodRow").hidden = !spec;
+  const useDedicated = isInpaint && !!spec && (sel?.value !== "latent");
+  const useAnyPaint = useDedicated && spec.kind === "anypaint";
+  if (F("ipAreaRow")) F("ipAreaRow").hidden = useDedicated;
+  if (F("ipBlurRow")) F("ipBlurRow").hidden = useAnyPaint;
+  if (F("ipAnyBoundaryRow")) F("ipAnyBoundaryRow").hidden = !useAnyPaint;
+  if (F("ipPadRow")) F("ipPadRow").hidden = useDedicated || F("ipArea")?.value !== "masked";
+  if (F("ipModeHint")) {
+    F("ipModeHint").hidden = !useDedicated;
+    if (useDedicated) F("ipModeHint").textContent = spec.hint;
+  }
+  if (F("denoiseBox") && isInpaint) F("denoiseBox").hidden = useDedicated;
+}
+
 export function syncUpscaleUI() {
   const mode = S.mode;
   const isUp = mode === "upscale";
+  const isInpaint = mode === "inpaint";
   const hidePrompt = mode === "strip" || mode === "sheet" || isUp;
   if (F("promptBox")) F("promptBox").hidden = hidePrompt;
   setDockVisible("prompt", !hidePrompt);
@@ -1357,10 +1499,10 @@ export function syncUpscaleUI() {
   const showAiStack = !isUp;
   if (F("modelBox")) F("modelBox").hidden = !showAiStack;
   if (mode === "krea2_hybrid" && F("modelBox")) F("modelBox").hidden = true;
-  if (F("khSizes")) F("khSizes").hidden = mode !== "krea2_hybrid";
   setDockVisible("lora", showAiStack);
   setDockVisible("sampler", showAiStack);
-  setDockVisible("extra", showAiStack);
+  // 局部重繪精簡佈局：隱藏重繪不需要的「附加」面板、草圖按鈕、匯出工作流列與整套預設列
+  setDockVisible("extra", showAiStack && !isInpaint);
   if (F("detailBox")) F("detailBox").hidden = true;
   if (F("upSamRow") && F("upSamOn")) F("upSamRow").hidden = !F("upSamOn").checked;
   if (F("upSamHandRow") && F("upSamHandOn")) F("upSamHandRow").hidden = !F("upSamHandOn").checked;
@@ -1370,12 +1512,16 @@ export function syncUpscaleUI() {
   if (F("upNvRow") && F("upNvOn")) F("upNvRow").hidden = !F("upNvOn").checked;
   if (F("upNvStyleParams") && F("upNvStyle")) F("upNvStyleParams").hidden = F("upNvStyle").value === "none";
   if (F("initTagger")) F("initTagger").hidden = isUp;
-  if (F("xyOpen")) F("xyOpen").hidden = isUp;
-  const isInpaint = mode === "inpaint";
-  if (F("sketchOpen")) F("sketchOpen").hidden = !isInpaint;
-  if (F("initSketch")) F("initSketch").hidden = !isInpaint;
+  if (F("xyOpen")) F("xyOpen").hidden = isUp || isInpaint;
+  if (F("sketchOpen")) F("sketchOpen").hidden = true;
+  if (F("initSketch")) F("initSketch").hidden = true;
   if (F("ctrlSketch")) F("ctrlSketch").hidden = true;
+  if (F("exportRow")) F("exportRow").hidden = isUp || isInpaint;
+  if (F("presetRow")) F("presetRow").hidden = isInpaint;
+  if (F("maskEdit")) F("maskEdit").classList.toggle("go", isInpaint);
+  F("page-gen")?.classList.toggle("mode-inpaint", isInpaint);
   if (F("hiresBox")) F("hiresBox").hidden = true;
+  syncInpaintUI();
 }
 
 export function setMode(mode) {
@@ -1459,14 +1605,19 @@ function opPreview() {
   F("opInfo").textContent = W * H > 4096 * 4096 ? "太大了（上限 4096×4096）" : `${w}×${h} → ${W}×${H}`;
 }
 
-function syncSize() {
+function syncSize(opts = {}) {
   const isI2i = S.mode === "img2img";
   const auto = (isI2i || S.mode === "multiref") && F("autoSize").checked;
   F("sizeInputs").hidden = auto;
   F("sizeChips").hidden = auto;
+  if (F("sizeTierTabs")) F("sizeTierTabs").hidden = auto;
   const wStr = String(F("width").value ?? "").trim(), hStr = String(F("height").value ?? "").trim();
   const w = +wStr, h = +hStr;
   const hasManual = w > 0 && h > 0;
+  if (!opts.keepTier && hasManual) {
+    const matched = tierForSize(w, h);
+    if (matched && matched !== sizeTier) renderSizeChips(matched);
+  }
   F("width").placeholder = isI2i ? (S.init?.width ? String(S.init.width) : "原圖寬") : "";
   F("height").placeholder = isI2i ? (S.init?.height ? String(S.init.height) : "原圖高") : "";
   if (F("clearSize")) F("clearSize").hidden = !(isI2i && !auto && (wStr !== "" || hStr !== ""));
@@ -1513,6 +1664,7 @@ function showInit() {
     d.classList.remove("has");
     F("initInfo").textContent = "";
   }
+  if (F("maskEdit")) F("maskEdit").textContent = S.mask ? "編輯遮罩" : "畫遮罩";
   F("initParams").hidden = !S.init?.params;
   syncSize();
   layAspect();
@@ -1792,7 +1944,8 @@ async function sweep(l) {
   const others = S.loras.filter((x) => x.enabled && x.name !== l.name && !mismatch(x)).map((x) => ({ name: x.name, strength: x.strength }));
   try {
     for (const v of vals) {
-      const r = await api("/api/generate", { json: { params: { ...p, prompt: fullPrompt(p.prompt), loras: v ? [...others, { name: l.name, strength: v }] : others }, count: 1 } });
+      const activeLoras = v ? [...others, { name: l.name, strength: v }] : others;
+      const r = await api("/api/generate", { json: { params: { ...p, prompt: fullPrompt(p.prompt, activeLoras), loras: activeLoras }, count: 1 } });
       for (const j of r.jobs) S.pending.set(j.job, { seed: j.seed, autoDetail: false, detailDenoise: +F("detailDenoise")?.value, mode: S.mode });
     }
     S.lastSeed = p.seed;
@@ -1856,22 +2009,32 @@ function fillSnippets() {
   }
 }
 
-// 已加入（而且有啟用）的 LoRA 的觸發詞（反推的自動清理也用它判斷有沒有掛 LoRA；漫畫台「用生成頁目前的設定」也帶這個）
-export function triggerWords() {
+// 已加入（而且有啟用）的 LoRA 的預設提示詞／觸發詞（依卡匣順序，優先取 LoRA 管理器最新同步值）
+export function triggerWords(loraList = S.loras) {
   const meta = Object.fromEntries((app.state?.models?.loras || []).map((x) => [x.name, x]));
   const words = [];
-  for (const l of S.loras) {
-    if (l.enabled && !mismatch(l)) {
+  const seen = new Set();
+  for (const l of loraList || []) {
+    if (l.enabled !== false && !mismatch(l)) {
       const info = loras.getLoraInfo?.(l.name);
-      const trigs = [
-        ...(l.triggers || []),
-        ...(meta[l.name]?.triggers || []),
-        ...(info?.triggers || [])
-      ].flatMap((x) => (typeof x === "string" ? x.split(",") : []))
-       .map((s) => s.trim())
-       .filter(Boolean);
+      const lmTrigs = Array.isArray(info?.lm_triggers) ? info.lm_triggers : null;
+      const src = lmTrigs !== null
+        ? (lmTrigs.length ? lmTrigs : (meta[l.name]?.triggers || []))
+        : [
+            ...(l.triggers || []),
+            ...(meta[l.name]?.triggers || []),
+            ...(info?.triggers || [])
+          ];
+      const trigs = src
+        .flatMap((x) => (typeof x === "string" ? x.split(/[,，]/) : []))
+        .map((s) => s.trim())
+        .filter(Boolean);
       for (const t of trigs) {
-        if (!words.includes(t)) words.push(t);
+        const k = normTag(t);
+        if (k && !seen.has(k)) {
+          seen.add(k);
+          words.push(t);
+        }
       }
     }
   }
@@ -2020,10 +2183,29 @@ export function removePrompt(text) {
   return true;
 }
 
-export function fullPrompt(text) {
+export function withLoraTriggers(prompt, loraList = S.loras) {
+  const words = triggerWords(loraList);
+  const body = (prompt || "").trim();
+  if (!words.length) return body;
+  const tokens = splitTags(body);
+  const have = new Set(tokens.map(normTag).filter(Boolean));
+  const strippedHave = new Set(tokens.map(stripTag).filter(Boolean));
+  const toAdd = words.filter((w) => {
+    const n = normTag(w);
+    const st = stripTag(w);
+    return n && !have.has(n) && !strippedHave.has(st);
+  });
+  if (!toAdd.length) return body;
+  const head = toAdd.join(", ");
+  if (!body) return head;
+  return `${head}, ${body.replace(/^,\s*/, "")}`;
+}
+
+export function fullPrompt(text, loraList = S.loras) {
   if (F("promptBox")?.hidden) return text;
   const refNames = () => (S.mode === "multiref" ? refs.get().map((r) => r.name) : []);
-  return lk.withLocked(text, S.locked, fam(), refNames());
+  const lockedText = lk.withLocked(text, S.locked, fam(), refNames());
+  return withLoraTriggers(lockedText, loraList);
 }
 // 提示詞被程式改掉（不會觸發 input 事件）也要重畫觸發詞標籤；保留別人先包過的 value（跟 deck.js 的 watchValue 同招）
 function watchPromptValue(ta, cb) {
@@ -2159,8 +2341,19 @@ export function collectParams() {
     }
   }
   if (S.mode === "inpaint") {
-    p.denoise = num("denoise"); p.mask = S.mask?.name;
-    p.inpaint = { method: F("ipMethod").value, area: F("ipArea").value, grow: +F("ipGrow").value, blur: +F("ipBlur").value, padding: +F("ipPad").value };
+    const spec = fam() === "custom" ? null : (INPAINT_DEDICATED[fam()] || null);
+    const isDed = !!spec && F("ipMethod")?.value !== "latent";
+    const method = isDed ? spec.backend : "latent";
+    p.denoise = isDed ? 1 : num("denoise");
+    p.mask = S.mask?.name;
+    p.inpaint = {
+      method,
+      area: isDed ? "full" : F("ipArea").value,
+      grow: +F("ipGrow").value,
+      blur: +F("ipBlur").value,
+      padding: +F("ipPad").value,
+      boundary_redraw_px: +(F("ipAnyBoundary")?.value ?? 32),
+    };
   }
   if (S.mode === "outpaint") {
     const v = opVals();
@@ -2245,7 +2438,7 @@ export function baseParams() {
     sampler: p.sampler, scheduler: p.scheduler, loras: p.loras, family: fam() };
 }
 
-const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upSamHandOn", "upSamHandDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
+const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipAnyBoundary", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upSamHandOn", "upSamHandDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
   "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
@@ -2271,10 +2464,11 @@ export function applyModeForm(f) {
     if (!(id in f)) continue;
     const e = F(id);
     if (!e) continue;
-    if (e.type === "checkbox") e.checked = !!f[id];
-    else if (e.tagName === "SELECT" && f[id] !== "" && f[id] != null && ![...e.options].some((o) => o.value === String(f[id]))) pendingSel[id] = f[id];
-    else if (e.tagName === "SELECT" && (f[id] === "" || f[id] == null) && e.options.length > 0 && ![...e.options].some((o) => o.value === "")) { delete pendingSel[id]; }
-    else { e.value = f[id]; delete pendingSel[id]; }
+    const val = id === "ipMethod" ? normalizeIpMethod(f[id]) : f[id];
+    if (e.type === "checkbox") e.checked = !!val;
+    else if (e.tagName === "SELECT" && val !== "" && val != null && ![...e.options].some((o) => o.value === String(val))) pendingSel[id] = val;
+    else if (e.tagName === "SELECT" && (val === "" || val == null) && e.options.length > 0 && ![...e.options].some((o) => o.value === "")) { delete pendingSel[id]; }
+    else { e.value = val; delete pendingSel[id]; }
   }
   if (!("promptPrefix" in f) && F("promptPrefix")) F("promptPrefix").value = "";
   if (!("promptSuffix" in f) && F("promptSuffix")) F("promptSuffix").value = "";
@@ -2336,7 +2530,7 @@ function restore() {
     mossTardArtists: "", mossTardMix: "concat", mossTardStr: 1.0,
     negative: MODEL_PROMPTS.anima.negative,
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
-    ipMethod: "lllite", ipArea: "full", ipGrow: 8, ipBlur: 12, ipPad: 64, upScale: "2", upSamHandOn: false, upSamHandDenoise: 0.4, upDenoise: 0.3,
+    ipMethod: "dedicated", ipArea: "full", ipGrow: 8, ipBlur: 12, ipAnyBoundary: 32, ipPad: 64, upScale: "2", upSamHandOn: false, upSamHandDenoise: 0.4, upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4,
@@ -2430,8 +2624,9 @@ export function applyParams(p, withMode = true) {
   if (p.denoise != null) set("denoise", p.denoise);
   // 局部重繪、放大、多圖參考、構圖控制的細項也照那張圖還原（以前只還原重繪幅度：遮罩擴張／柔化／內距回到表單預設，重畫範圍跟原圖不一樣）
   if (p.inpaint && typeof p.inpaint === "object") {
-    set("ipMethod", p.inpaint.method); set("ipArea", p.inpaint.area); set("ipGrow", p.inpaint.grow); set("ipBlur", p.inpaint.blur); set("ipPad", p.inpaint.padding);
-    F("ipPadRow").hidden = F("ipArea").value !== "masked";
+    set("ipMethod", normalizeIpMethod(p.inpaint.method)); set("ipArea", p.inpaint.area); set("ipGrow", p.inpaint.grow); set("ipBlur", p.inpaint.blur); set("ipPad", p.inpaint.padding);
+    if (p.inpaint.boundary_redraw_px != null) set("ipAnyBoundary", p.inpaint.boundary_redraw_px);
+    syncInpaintUI();
   }
   if (p.upscale && typeof p.upscale === "object") {
     set("upModel", p.upscale.upscaler); set("upScale", p.upscale.scale); set("upDenoise", p.upscale.denoise);
@@ -2564,6 +2759,7 @@ async function generate() {
   let ok;
   // 一鍵脫衣、四視圖、放大不用提示詞框，也就不跑 AI 改寫
   try {
+    await loras.waitLmSync?.(500);
     // 隨機頁的隨機產生器勾了「每次生成前重抽」：先抽一組套進提示詞，再照常跑 AI 改寫（只在隨機頁按生成時）
     if (app.page === "taglib" && S.mode !== "strip" && S.mode !== "sheet" && S.mode !== "upscale") {
       await taglibPage.beforeGenerate();
@@ -3301,4 +3497,63 @@ export function forget(ids) {
     else { F("viewImg").classList.remove("on"); F("viewActions").hidden = true; F("viewEmpty").hidden = false; }
   }
   renderStrip();
+}
+
+// 供 ComfyUI-RefStyleLoRA 畫風工作台讀取目前生成頁狀態（提示詞、LoRA 卡匣、尺寸）
+export function getRefStyleSnapshot() {
+  return {
+    prompt: F("prompt")?.value || "",
+    negative: F("negative")?.value || "",
+    width: +(F("width")?.value || 0) || 1024,
+    height: +(F("height")?.value || 0) || 1536,
+    loras: (S.loras || []).map((l) => ({ name: l.name, strength: l.strength, enabled: l.enabled !== false })),
+    availableLoras: (app.state?.models?.loras || []).map((l) => l.name),
+  };
+}
+
+// 供 ComfyUI-RefStyleLoRA 畫風工作台「寫入畫布」時雙向同步至繪匣生成頁
+export function applyFromRefStyle(msg) {
+  if (!msg || typeof msg !== "object") return "";
+  const parts = [];
+  if (Array.isArray(msg.loras)) {
+    const avail = (app.state?.models?.loras || []).map((x) => x.name);
+    const normPath = (p) => String(p || "").replace(/\\/g, "/").toLowerCase();
+    const baseName = (p) => normPath(p).split("/").pop() || "";
+    const resolved = [];
+    for (const item of msg.loras) {
+      const raw = String(item?.name || "").trim();
+      if (!raw || raw === "None") continue;
+      const nRaw = normPath(raw), bRaw = baseName(raw);
+      const hit = avail.find((a) => normPath(a) === nRaw)
+        || avail.find((a) => baseName(a) === bRaw)
+        || raw;
+      const st = Number(item?.strength);
+      resolved.push({ name: hit, strength: Number.isFinite(st) ? st : 0.8, enabled: true });
+    }
+    S.loras = resolved;
+    renderLoras();
+    parts.push(`LoRA（${resolved.length} 個）`);
+  }
+  if (typeof msg.prompt === "string") {
+    if (F("prompt")) {
+      F("prompt").value = msg.prompt;
+      promptx.refresh?.();
+    }
+    parts.push("正面提示詞");
+  }
+  if (typeof msg.negative === "string") {
+    if (F("negative")) F("negative").value = msg.negative;
+    parts.push("負面提示詞");
+  }
+  if (Number(msg.width) > 0 && Number(msg.height) > 0) {
+    if (F("width")) F("width").value = Math.round(Number(msg.width));
+    if (F("height")) F("height").value = Math.round(Number(msg.height));
+    syncSize();
+    parts.push(`尺寸 ${Math.round(Number(msg.width))}×${Math.round(Number(msg.height))}`);
+  }
+  if (parts.length) {
+    save();
+    return `已從畫風工作台同步至生成頁：${parts.join("、")}`;
+  }
+  return "";
 }

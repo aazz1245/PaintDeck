@@ -12,7 +12,8 @@ export async function pick({ count = 4 } = {}) {
   count = Math.max(2, Math.min(8, Math.round(Number(count)) || 4));
   if (run) finish(null);
   const ticket = ++generation;
-  const params = { ...gen.collectParams(), mode: "txt2img", seed: -1 };
+  const raw = gen.collectParams();
+  const params = { ...raw, prompt: gen.fullPrompt ? gen.fullPrompt(raw.prompt) : raw.prompt, mode: "txt2img", seed: -1 };
   let r;
   try { r = await api("/api/generate", { json: { params, count } }); } catch (e) { toast(e.message, "err"); return null; }
   if (ticket !== generation) return null;

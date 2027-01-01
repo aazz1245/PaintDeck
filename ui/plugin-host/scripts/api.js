@@ -5,7 +5,7 @@ function normalizeUrl(path) {
   return s.startsWith("/") ? s : "/" + s;
 }
 
-export const api = {
+export const api = window.__pdComfyApi || (window.__pdComfyApi = {
   apiURL(path) {
     return normalizeUrl(path);
   },
@@ -27,6 +27,4 @@ export const api = {
     } catch { /* ignore clone/parse errors */ }
     return resp;
   },
-};
-
-window.__pdComfyApi = api;
+});

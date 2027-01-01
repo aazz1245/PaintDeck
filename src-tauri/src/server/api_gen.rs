@@ -243,12 +243,20 @@ pub async fn state(State(app): State<Shared>) -> ApiResult {
         .filter(|n| unet_family.get(n.as_str()).and_then(Value::as_str) == Some(families::SDXL))
         .filter_map(|n| families::sublabel_of(&unet_roots, n).map(|s| (n.clone(), json!(s))))
         .collect();
+    // Krea 2 的 Turbo 標記（看檔名與伴生 .metadata.json／.civitai.info）：讓檔名未寫 turbo 的 Krea 2 Turbo 模型（如 UWU 系列）也能套用 Turbo 預設參數
+    let unet_turbo: Map<String, Value> = unets
+        .iter()
+        .filter(|n| unet_family.get(n.as_str()).and_then(Value::as_str) == Some(families::KREA2))
+        .filter(|n| families::is_krea2_turbo_of(&unet_roots, n))
+        .map(|n| (n.clone(), json!(true)))
+        .collect();
     let live_mt = models
         .remove("mosstard_tables")
         .and_then(|v| v.as_array().and_then(|a| pick_live_mosstard_table(a)));
     let mt_table = live_mt.or_else(|| find_mosstard_engram_table(p));
     models.insert("mosstard_engram_table".into(), json!(mt_table));
     models.insert("unet_sub".into(), Value::Object(unet_sub));
+    models.insert("unet_turbo".into(), Value::Object(unet_turbo));
     models.insert("unet_family".into(), Value::Object(unet_family));
     models.insert(
         "family_names".into(),

@@ -13,11 +13,14 @@ test("高解析修復只在放大模式處理，文生圖／圖生圖隱藏 hire
   assert.match(genJs, /p\.hires = \{ enabled: false,/);
 });
 
-test("塗鴉畫布只保留在局部重繪（inpaint）模式顯示", () => {
+test("局部重繪（inpaint）精簡佈局：隱藏不需要的附加面板、塗鴉草圖、匯出列與整套預設列", () => {
   assert.match(genJs, /const isInpaint = mode === "inpaint";/);
-  assert.match(genJs, /if \(F\("sketchOpen"\)\) F\("sketchOpen"\)\.hidden = !isInpaint;/);
-  assert.match(genJs, /if \(F\("initSketch"\)\) F\("initSketch"\)\.hidden = !isInpaint;/);
+  assert.match(genJs, /setDockVisible\("extra", showAiStack && !isInpaint\);/);
+  assert.match(genJs, /if \(F\("sketchOpen"\)\) F\("sketchOpen"\)\.hidden = true;/);
+  assert.match(genJs, /if \(F\("initSketch"\)\) F\("initSketch"\)\.hidden = true;/);
   assert.match(genJs, /if \(F\("ctrlSketch"\)\) F\("ctrlSketch"\)\.hidden = true;/);
+  assert.match(genJs, /if \(F\("exportRow"\)\) F\("exportRow"\)\.hidden = isUp \|\| isInpaint;/);
+  assert.match(genJs, /if \(F\("presetRow"\)\) F\("presetRow"\)\.hidden = isInpaint;/);
 });
 
 test("放大模式提供 1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大可任意開關的有序流水線", () => {

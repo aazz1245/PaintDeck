@@ -30,6 +30,7 @@ import * as i18n from "./i18n.js";
 import * as diagnostics from "./diagnostics.js";
 import * as booru from "./booru.js";
 import * as colab from "./colab.js";
+import * as refstyle from "./refstyle.js";
 import { mountDock } from "./dock.js";
 import * as taglibPage from "./taglibpage.js";
 
@@ -47,6 +48,7 @@ function showPage(p) {
   if (p === "civitai") hub.show();
   if (p === "settings") settings.show();
   if (p === "api") llm.show();
+  if (p === "refstyle") refstyle.show();
   if (p === "director") { director.show(); studio.show(); }
   if (p === "comic") { comic.show(); colorbook.show(); }
   if (p === "agent") agent.show();

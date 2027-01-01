@@ -836,6 +836,83 @@ pub fn sublabel_of(roots: &[PathBuf], name: &str) -> Option<&'static str> {
     resolve(roots, name).and_then(|p| sublabel(&p))
 }
 
+fn has_raw_token(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i + 3 <= bytes.len() {
+        if &bytes[i..i + 3] == b"raw" {
+            let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let right_ok = i + 3 == bytes.len() || !bytes[i + 3].is_ascii_alphanumeric();
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// 依檔名判斷是否為 Krea 2 Turbo 模型（含 turbo，或已知的 Krea 2 Turbo 社群微調系列如 UWU；排除顯式 raw）
+pub fn is_krea2_turbo_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if lower.contains("turbo") {
+        return true;
+    }
+    if has_raw_token(&lower) {
+        return false;
+    }
+    lower.contains("uwu")
+}
+
+fn sidecar_is_krea2_turbo(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    for ext in ["metadata.json", "civitai.info"] {
+        let meta_path = parent.join(format!("{stem}.{ext}"));
+        let Ok(raw) = std::fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let candidates = [
+            v.get("base_model"),
+            v.get("baseModel"),
+            v.get("model_name"),
+            v.pointer("/civitai/baseModel"),
+            v.pointer("/civitai/model/name"),
+            v.pointer("/model/name"),
+        ];
+        for cand in candidates.into_iter().flatten() {
+            if let Some(s) = cand.as_str() {
+                if s.to_lowercase().contains("turbo") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 判斷 Krea 2 主模型是否為 Turbo：先看檔名（排除顯式 raw），再讀同目錄伴生 `.metadata.json` / `.civitai.info`
+pub fn is_krea2_turbo_of(roots: &[PathBuf], name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if lower.contains("turbo") {
+        return true;
+    }
+    if has_raw_token(&lower) {
+        return false;
+    }
+    if is_krea2_turbo_name(name) {
+        return true;
+    }
+    resolve(roots, name).is_some_and(|p| sidecar_is_krea2_turbo(&p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2051,5 +2128,48 @@ mod tests {
         let h = read_header(Path::new(&f)).expect("讀不到檔頭");
         println!("{} 個權重，家族＝{}，影片＝{}，H3＝{}，LTX＝{}", h.keys.len(), classify_with(&h.keys, Some(&h.meta)), is_video_keys(&h.keys), is_h3_keys(&h.keys), is_ltx_keys(&h.keys));
         assert_eq!(classify_with(&h.keys, Some(&h.meta)), OTHER);
+    }
+
+    #[test]
+    fn krea2_turbo_detection_by_name_and_sidecar_metadata() {
+        assert!(is_krea2_turbo_name("Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors"));
+        assert!(is_krea2_turbo_name("Krea2 Anime_cgi_semireal  UWUv3_.safetensors"));
+        assert!(is_krea2_turbo_name("krea2_anime_tuned_turbo_fp8_scaled.safetensors"));
+        assert!(!is_krea2_turbo_name("krea2_anime_tuned_raw_fp8_scaled.safetensors"));
+        assert!(!is_krea2_turbo_name("krea2_custom_v1.safetensors"));
+
+        let d = std::env::temp_dir().join(format!("anima_krea2_turbo_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let roots = vec![d.clone()];
+
+        // 1. 檔名無 turbo/uwu，但伴生 metadata.json 標明 base_model = Krea 2 Turbo
+        std::fs::write(d.join("krea2_custom_mix.safetensors"), "x").unwrap();
+        std::fs::write(
+            d.join("krea2_custom_mix.metadata.json"),
+            json!({"base_model": "Krea 2 Turbo", "model_name": "Custom Mix"}).to_string(),
+        )
+        .unwrap();
+        assert!(is_krea2_turbo_of(&roots, "krea2_custom_mix.safetensors"));
+
+        // 2. Raw 模型即使伴生 metadata.json 的 tags 混有 "turbo"，仍絕不誤判
+        std::fs::write(d.join("krea2_anime_tuned_raw_fp8_scaled.safetensors"), "x").unwrap();
+        std::fs::write(
+            d.join("krea2_anime_tuned_raw_fp8_scaled.metadata.json"),
+            json!({"base_model": "Krea 2", "model_name": "Krea 2 Anime-tuned", "tags": ["turbo", "krea 2"]}).to_string(),
+        )
+        .unwrap();
+        assert!(!is_krea2_turbo_of(&roots, "krea2_anime_tuned_raw_fp8_scaled.safetensors"));
+
+        // 3. 普通非 Turbo 的 Krea 2 模型（base_model = Krea 2，tags 含 turbo）也不誤判
+        std::fs::write(d.join("krea2_base_custom.safetensors"), "x").unwrap();
+        std::fs::write(
+            d.join("krea2_base_custom.metadata.json"),
+            json!({"base_model": "Krea 2", "model_name": "Base Custom", "tags": ["turbo"]}).to_string(),
+        )
+        .unwrap();
+        assert!(!is_krea2_turbo_of(&roots, "krea2_base_custom.safetensors"));
+
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

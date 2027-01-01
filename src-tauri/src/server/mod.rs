@@ -31,6 +31,7 @@ mod api_refmod;
 mod api_wardrobe;
 mod api_k2ed;
 mod api_mossed;
+mod api_refstyle;
 mod api_runninghub;
 mod api_sdapi;
 mod api_studio;
@@ -409,6 +410,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/diagnostics/{id}/save", post(api_diagnostics::save))
         .route("/api/generate", post(api_gen::generate))
         .route("/api/detail", post(api_play::detail))
+        .route("/api/mask/auto", post(api_play::auto_mask))
         .route("/api/play/models", get(api_play::models))
         .route("/api/play/save_grid", post(api_play::save_grid))
         .route("/api/jobs", get(api_gen::jobs_list))
@@ -502,8 +504,13 @@ pub fn router(app: Shared) -> Router {
         .route("/api/mossed/x/{*rest}", get(api_mossed::forward).post(api_mossed::forward))
         .route("/api/mossed/ext/{*rest}", get(api_mossed::ext_file))
         .route("/mossed/{*rest}", get(api_mossed::forward).post(api_mossed::forward))
+        .route("/api/refstyle/status", get(api_refstyle::status))
+        .route("/api/refstyle/ext/{*rest}", get(api_refstyle::ext_file))
+        .route("/refstyle/{*rest}", get(api_refstyle::forward).post(api_refstyle::forward).delete(api_refstyle::forward))
+        .route("/scripts/{file}", get(api_wardrobe::shim_script))
         .route("/api/scripts/{file}", get(api_wardrobe::shim_script))
         .route("/plugin-host/host.html", get(api_wardrobe::host_html))
+        .route("/plugin-host/refstyle.html", get(api_refstyle::host_html))
         .route("/api/plugin-ui/object_info/{node}", get(api_wardrobe::object_info))
         .route("/api/runninghub", get(api_runninghub::get))
         .route("/api/runninghub/config", post(api_runninghub::config))

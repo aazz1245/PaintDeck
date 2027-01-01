@@ -8,6 +8,7 @@ use super::{api_gen, bad, blocking, ok, ApiResult, Body, Shared};
 use crate::graphs;
 use crate::py::truthy;
 use axum::extract::{Multipart, State};
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -358,4 +359,83 @@ pub async fn save_grid(State(app): State<Shared>, mut mp: Multipart) -> ApiResul
     let image = app.db.image(iid)?.map(Value::Object).unwrap_or(Value::Null);
     app.hub.send(json!({"type": "image", "job": Value::Null, "image": image}));
     ok(image)
+}
+
+/// POST /api/mask/auto {image: input 裡的檔名, prompt: "legs, stockings", threshold?: 0.35}
+/// 用原生 SAM 3.1 開放詞表分割，將命中的所有區域合併為單張黑白遮罩 PNG（data URL），供遮罩編輯器直接繪入畫布微調
+pub async fn auto_mask(State(app): State<Shared>, Body(b): Body) -> ApiResult {
+    if !app.comfy.live().online {
+        return Err(bad("ComfyUI 沒有連線，無法執行自動選區"));
+    }
+    let init = b.get("image").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if init.is_empty() || init.contains(['/', '\\']) || init.contains("..") {
+        return Err(bad("缺少輸入圖，請先放一張圖"));
+    }
+    let raw_prompt = b.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut words: Vec<String> = vec![];
+    for part in raw_prompt.split([',', '，', '+', ';', '；', '\n']) {
+        let w = part.trim();
+        if !w.is_empty() && !words.iter().any(|x| x.eq_ignore_ascii_case(w)) {
+            words.push(w.to_string());
+            if words.len() >= 6 {
+                break;
+            }
+        }
+    }
+    if words.is_empty() {
+        return Err(bad("請輸入要自動選取的英文部位詞（例如 legs、stockings）"));
+    }
+    let src = app.paths.input.join(&init);
+    let (iw, ih) = blocking(move || image::image_dimensions(&src))
+        .await
+        .map_err(|_| bad("找不到輸入圖（input 暫存檔可能已被清掉），請重新選圖"))?;
+    let sam = app.comfy.options("CheckpointLoaderSimple", "ckpt_name").await.unwrap_or_default();
+    have(&sam, graphs::SAM3_CKPT).map_err(bad)?;
+    let th = b.get("threshold").and_then(Value::as_f64).unwrap_or(0.35).clamp(0.05, 0.95);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    let nodes = graphs::detect_graph(&init, &refs, th);
+    let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+    let h = wait_history(&app, &pid, "自動選區").await.map_err(bad)?;
+    let pngs = collect_preview_pngs(&app, &h).await?;
+
+    let (b64, found, coverage) = blocking(move || -> Result<(String, usize, f64), String> {
+        let mut merged = image::GrayImage::new(iw, ih);
+        let mut found = 0usize;
+        let total = (iw as u64).saturating_mul(ih as u64).max(1);
+        for bytes in &pngs {
+            let img = decode_mask_luma(bytes, iw, ih)?;
+            let Some(bb) = graphs::bbox_of(&img) else { continue };
+            let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
+            if area * 2000 < total {
+                continue;
+            }
+            found += 1;
+            for (dst, src) in merged.pixels_mut().zip(img.pixels()) {
+                if src.0[0] > dst.0[0] {
+                    dst.0[0] = src.0[0];
+                }
+            }
+        }
+        let lit = merged.pixels().filter(|p| p.0[0] >= 128).count() as u64;
+        if found == 0 || lit == 0 {
+            return Err(format!("找不到符合「{raw_prompt}」的區域（門檻 {th:.2}），可試著調低門檻或換更通用的詞（例如 legs）"));
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageLuma8(merged)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .map_err(|e| format!("編碼遮罩失敗：{e}"))?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
+        let coverage = (lit as f64 / total as f64 * 1000.0).round() / 10.0;
+        Ok((b64, found, coverage))
+    })
+    .await
+    .map_err(bad)?;
+
+    ok(json!({
+        "data_url": format!("data:image/png;base64,{b64}"),
+        "found": found,
+        "coverage": coverage,
+        "width": iw,
+        "height": ih
+    }))
 }

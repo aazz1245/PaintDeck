@@ -547,6 +547,7 @@ async function startXY() {
         const q = structuredClone(base);
         if (y) AXES[y.type].apply(q, yv, y);
         AXES[x.type].apply(q, xv, x);
+        if (gen.fullPrompt) q.prompt = gen.fullPrompt(q.prompt, q.loras);
         q.xy = { run: run.id, x: `${x.name} ${label(x, xv)}`, y: y ? `${y.name} ${label(y, yv)}` : null };
         const res = await api("/api/generate", { json: { params: q, count: 1 } });
         track(res.jobs);

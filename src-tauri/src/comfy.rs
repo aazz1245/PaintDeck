@@ -914,6 +914,7 @@ const LOADER_ALTS: &[Alt] = &[
     alt("CLIPLoader", "clip_name", crate::graphs::QWEN21_TE, "Qwen 2.1 的文字編碼器（Qwen3-VL 8B）", &["qwen3vl_8b_w4a8", "qwen3vl_8b", "qwen3_vl_8b"], "text_encoders", "Hugging Face 的 Comfy-Org/Qwen-Image-2.1", false),
     alt("VAELoader", "vae_name", crate::graphs::QWEN21_VAE, "Qwen 2.1 的 VAE", &["qwen_image_2.1_vae", "qwen_image_2_1_vae"], "vae", "Hugging Face 的 Comfy-Org/Qwen-Image-2.1", false),
     alt("CLIPLoader", "clip_name", crate::graphs::KREA2_TE, "Krea 2 的文字編碼器（Qwen3-VL 4B）", &["qwen3vl_4b_fp8_scaled", "qwen3vl_4b_int8", "qwen3vl_4b_fp8", "qwen3vl_4b", "qwen3_vl_4b"], "text_encoders", "Hugging Face 的 Comfy-Org/Krea-2", false),
+    alt("VAELoader", "vae_name", crate::graphs::KREA2_UWU_VAE, "Krea 2 UWU 的 VAE（krea uwu vae）", &["krea_uwu_vae", "qwen_image_vae"], "vae", "Civitai 的 Krea 2 Anime UWU v3.0 頁面", false),
     alt("CLIPLoader", "clip_name", crate::graphs::CLIP, "Anima 的文字編碼器（Qwen3 0.6B）", &["qwen_3_06b", "qwen3_0.6b", "qwen_3_0.6b"], "text_encoders", "Hugging Face 的 circlestone-labs/Anima", false),
     alt("VAELoader", "vae_name", crate::graphs::VAE, "Anima 的 VAE（qwen_image_vae）", &["qwen_image_vae"], "vae", "Hugging Face 的 circlestone-labs/Anima", false),
     // 修臉／修手（SAM3）放在 checkpoints，那裡有很多檔，所以不能用「只有一個檔」判斷
@@ -927,6 +928,8 @@ const LOADER_ALTS: &[Alt] = &[
     alt("ModelPatchLoader", "name", "anima-lllite-inpainting-v2.safetensors", "Anima 局部重繪的構圖控制", &["lllite_inpaint"], "model_patches", "Hugging Face 的 Comfy-Org/Anima-LLLite", false),
     alt("ModelPatchLoader", "name", "anima-lllite-any-test-like-v2.safetensors", "Anima 構圖控制（通用）", &["lllite_any"], "model_patches", "Hugging Face 的 Comfy-Org/Anima-LLLite", false),
     alt("ModelPatchLoader", "name", "anima-lllite-pose-1.safetensors", "Anima 構圖控制（姿勢骨架）", &["lllite_pose"], "model_patches", "Hugging Face 的 Comfy-Org/Anima-LLLite", false),
+    alt("LoraLoaderModelOnly", "lora_name", crate::graphs::MOSS_ANYPAINT_LORA, "MOSS 局部重繪轉接器（MOSS AnyPaint）", &["moss_anypaint_rank32", "moss_anypaint"], "loras", "Hugging Face 的 yijunwang2/moss-anypaint", false),
+    alt("LoraLoaderModelOnly", "lora_name", crate::graphs::KREA2_ANYPAINT_LORA, "Krea 2 局部重繪轉接器（Krea 2 AnyPaint）", &["krea2_anypaint_rank32", "krea2_anypaint"], "loras", "Hugging Face 的 yijunwang2/krea2-anypaint", false),
     alt("CheckpointLoaderSimple", "ckpt_name", crate::graphs::SDPOSE_CKPT, "抽骨架用的模型（SDPose）", &["sdpose_wholebody", "sdpose"], "checkpoints", "Hugging Face 的 Comfy-Org/SDPose", false),
 ];
 
@@ -945,10 +948,10 @@ pub fn pick_alternative(name: &str, have: &[String]) -> Result<Option<String>, S
     };
     for k in a.keys {
         let k = norm(k);
-        // Anima 的 qwen_image_vae 不能拿 Qwen 2.1 的 VAE（qwen_image_2.1_vae）來頂
+        // Anima／Krea 2 的 VAE 不能拿 Qwen 2.1 的 VAE（qwen_image_2.1_vae）來頂
         if let Some(h) = have.iter().find(|h| {
             let h = norm(h);
-            h.contains(&k) && !(name == crate::graphs::VAE && h.contains("2.1"))
+            h.contains(&k) && !((name == crate::graphs::VAE || name == crate::graphs::KREA2_UWU_VAE) && h.contains("2.1"))
         }) {
             return Ok(Some(h.clone()));
         }
@@ -1228,6 +1231,11 @@ mod tests {
         assert_eq!(pick_alternative(crate::graphs::KREA2_TE, &have(&["qwen3vl_4b_bf16.safetensors"])), Ok(Some("qwen3vl_4b_bf16.safetensors".into())));
         let krea_err = pick_alternative(crate::graphs::KREA2_TE, &have(&["qwen3vl_8b_w4a8.safetensors"])).unwrap_err();
         assert!(krea_err.contains("Krea 2") && krea_err.contains("text_encoders"), "{krea_err}");
+        // Krea 2 UWU 專用 VAE：有安裝直接用（Ok(None)），未安裝自動回退 qwen_image_vae，但絕不誤用 qwen_image_2.1_vae
+        assert_eq!(pick_alternative(crate::graphs::KREA2_UWU_VAE, &have(&["krea uwu vae.safetensors", "qwen_image_vae.safetensors"])), Ok(None));
+        assert_eq!(pick_alternative(crate::graphs::KREA2_UWU_VAE, &have(&["krea-uwu-vae.safetensors", "qwen_image_vae.safetensors"])), Ok(Some("krea-uwu-vae.safetensors".into())));
+        assert_eq!(pick_alternative(crate::graphs::KREA2_UWU_VAE, &have(&["qwen_image_vae.safetensors"])), Ok(Some("qwen_image_vae.safetensors".into())));
+        assert!(pick_alternative(crate::graphs::KREA2_UWU_VAE, &have(&["qwen_image_2.1_vae_bf16.safetensors"])).is_err());
         // 不是生圖站預設的名稱（使用者自己的工作流）：不管
         assert_eq!(pick_alternative("my_custom_vae.safetensors", &have(&["x.safetensors"])), Ok(None));
     }

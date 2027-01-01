@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ComfyUI-RefStyleLoRA · 繪匣宿主</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #0f172a; color: #e2e8f0;
+    font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  #rslHostLoading {
+    display: grid; place-items: center; width: 100%; height: 100%;
+    font-size: 13px; color: #94a3b8; text-align: center; padding: 20px; box-sizing: border-box;
+  }
+  #rslHostLoading.err { color: #fca5a5; }
+  #rslHostRoot {
+    width: 100%; height: 100%; overflow: auto; box-sizing: border-box;
+  }
+  #rslHostRoot > .rsl-root {
+    width: 100% !important;
+    max-width: 1120px !important;
+    margin: 0 auto !important;
+    min-height: 100%;
+    box-sizing: border-box;
+  }
+</style>
+</head>
+<body>
+<div id="rslHostLoading">正在載入 ComfyUI-RefStyleLoRA 工作台…</div>
+<div id="rslHostRoot" hidden></div>
+<script type="module">
+import { app } from "/scripts/app.js";
+import "/scripts/api.js";
+
+const loadingEl = document.getElementById("rslHostLoading");
+const rootEl = document.getElementById("rslHostRoot");
+
+let suppressSync = false;
+let syncTimer = null;
+const pendingChanges = { loras: false, prompt: false, negative: false, size: false };
+
+function makeWidget(name, value, type = "text", onChange) {
+  let cur = value;
+  const w = {
+    name,
+    label: name,
+    type,
+    options: type === "combo" ? { values: ["None"] } : {},
+    callback: null,
+    get value() { return cur; },
+    set value(v) {
+      if (cur === v) return;
+      cur = v;
+      if (!suppressSync && onChange) onChange(v);
+    },
+  };
+  return w;
+}
+
+function scheduleSync(kind) {
+  if (suppressSync) return;
+  pendingChanges[kind] = true;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(flushSync, 80);
+}
+
+// 1. 虛擬 LoRA 載入器節點（12 槽位，與 rsl_canvas.js 的 Krea2MultiLoraLoader 100% 相容）
+const SLOT_COUNT = 12;
+const loraWidgets = [];
+for (let i = 1; i <= SLOT_COUNT; i++) {
+  loraWidgets.push(makeWidget(`lora_${i}_on`, false, "toggle", () => scheduleSync("loras")));
+  loraWidgets.push(makeWidget(`lora_${i}`, "None", "combo", () => scheduleSync("loras")));
+  loraWidgets.push(makeWidget(`strength_${i}`, 0.8, "number", () => scheduleSync("loras")));
+}
+const loraNode = {
+  id: 101,
+  type: "Krea2MultiLoraLoader",
+  comfyClass: "Krea2MultiLoraLoader",
+  title: "繪匣生成頁 LoRA 卡匣",
+  mode: 0,
+  widgets: loraWidgets,
+  setDirtyCanvas() { scheduleSync("loras"); },
+};
+
+// 2. 正面提示詞虛擬節點
+const posWidget = makeWidget("text", "", "text", () => scheduleSync("prompt"));
+const posNode = {
+  id: 102,
+  type: "CLIPTextEncode",
+  comfyClass: "CLIPTextEncode",
+  title: "繪匣統一正面提示詞 (Positive)",
+  mode: 0,
+  widgets: [posWidget],
+  setDirtyCanvas() { scheduleSync("prompt"); },
+};
+
+// 3. 負面提示詞虛擬節點
+const negWidget = makeWidget("text", "", "text", () => scheduleSync("negative"));
+const negNode = {
+  id: 103,
+  type: "CLIPTextEncode",
+  comfyClass: "CLIPTextEncode",
+  title: "繪匣負面提示詞 (Negative)",
+  mode: 0,
+  widgets: [negWidget],
+  setDirtyCanvas() { scheduleSync("negative"); },
+};
+
+// 4. 解析度虛擬節點
+const wWidget = makeWidget("width", 1024, "number", () => scheduleSync("size"));
+const hWidget = makeWidget("height", 1536, "number", () => scheduleSync("size"));
+const resNode = {
+  id: 104,
+  type: "EmptyLatentImage",
+  comfyClass: "EmptyLatentImage",
+  title: "繪匣生圖尺寸",
+  mode: 0,
+  inputs: [],
+  widgets: [wWidget, hWidget],
+  setDirtyCanvas() { scheduleSync("size"); },
+};
+
+function readVirtualLoras() {
+  const out = [];
+  for (let i = 1; i <= SLOT_COUNT; i++) {
+    const on = Boolean(loraWidgets[(i - 1) * 3].value);
+    const name = String(loraWidgets[(i - 1) * 3 + 1].value || "").trim();
+    const strength = Number(loraWidgets[(i - 1) * 3 + 2].value ?? 0.8);
+    if (on && name && name !== "None") {
+      out.push({ name, strength: Number.isFinite(strength) ? strength : 0.8, enabled: true });
+    }
+  }
+  return out;
+}
+
+function flushSync() {
+  const payload = { type: "PAINTDECK_REFSTYLE_SYNC" };
+  let any = false;
+  if (pendingChanges.loras) {
+    payload.loras = readVirtualLoras();
+    pendingChanges.loras = false;
+    any = true;
+  }
+  if (pendingChanges.prompt) {
+    payload.prompt = String(posWidget.value || "");
+    pendingChanges.prompt = false;
+    any = true;
+  }
+  if (pendingChanges.negative) {
+    payload.negative = String(negWidget.value || "");
+    pendingChanges.negative = false;
+    any = true;
+  }
+  if (pendingChanges.size) {
+    payload.width = Number(wWidget.value) || 0;
+    payload.height = Number(hWidget.value) || 0;
+    pendingChanges.size = false;
+    any = true;
+  }
+  if (any) {
+    try { window.parent?.postMessage(payload, "*"); } catch { /* ignore */ }
+  }
+}
+
+function applyParentSnapshot(snap) {
+  if (!snap || typeof snap !== "object") return;
+  suppressSync = true;
+  try {
+    if (typeof snap.prompt === "string") posWidget.value = snap.prompt;
+    if (typeof snap.negative === "string") negWidget.value = snap.negative;
+    if (Number(snap.width) > 0) wWidget.value = Number(snap.width);
+    if (Number(snap.height) > 0) hWidget.value = Number(snap.height);
+    if (Array.isArray(snap.availableLoras) && snap.availableLoras.length) {
+      const vals = ["None", ...snap.availableLoras];
+      for (let i = 1; i <= SLOT_COUNT; i++) {
+        loraWidgets[(i - 1) * 3 + 1].options.values = vals;
+      }
+    }
+    if (Array.isArray(snap.loras)) {
+      const active = snap.loras.filter((l) => l && l.name && l.enabled !== false);
+      for (let i = 1; i <= SLOT_COUNT; i++) {
+        const it = active[i - 1];
+        loraWidgets[(i - 1) * 3].value = Boolean(it);
+        loraWidgets[(i - 1) * 3 + 1].value = it ? String(it.name) : "None";
+        loraWidgets[(i - 1) * 3 + 2].value = it && Number.isFinite(Number(it.strength)) ? Number(it.strength) : 0.8;
+      }
+    }
+  } finally {
+    suppressSync = false;
+  }
+}
+
+window.addEventListener("message", (e) => {
+  if (e.data?.type === "PAINTDECK_REFSTYLE_INIT_STATE") {
+    applyParentSnapshot(e.data.snapshot);
+  }
+});
+
+window.addEventListener("krea2-catalog-stack-changed", () => scheduleSync("loras"));
+
+// 掛載虛擬畫布與 SidebarTab 註冊器
+app.graph._nodes = [loraNode, posNode, negNode, resNode];
+app.graph.nodes = app.graph._nodes;
+app.graph.links = {};
+app.canvas.graph = app.graph;
+
+let registeredTab = null;
+app.extensionManager = {
+  registerSidebarTab(tab) {
+    registeredTab = tab;
+  },
+};
+
+async function boot() {
+  try {
+    await import("/api/refstyle/ext/refstyle_sidebar.js");
+    for (const ext of app.extensions) {
+      if (typeof ext.setup === "function") await ext.setup();
+    }
+    if (!registeredTab || typeof registeredTab.render !== "function") {
+      throw new Error("未偵測到 ComfyUI-RefStyleLoRA 側邊欄註冊入口");
+    }
+    loadingEl.remove();
+    rootEl.hidden = false;
+    registeredTab.render(rootEl);
+    window.parent?.postMessage({ type: "PAINTDECK_REFSTYLE_READY" }, "*");
+  } catch (err) {
+    loadingEl.className = "err";
+    loadingEl.textContent = "載入 ComfyUI-RefStyleLoRA 失敗：" + (err?.message || String(err));
+    window.parent?.postMessage({ type: "PAINTDECK_REFSTYLE_ERROR", error: err?.message || String(err) }, "*");
+  }
+}
+
+boot();
+</script>
+</body>
+</html>

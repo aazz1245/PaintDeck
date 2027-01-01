@@ -50,6 +50,29 @@ export function resolveLoraStrength(l, fallback = 1) {
   return fallback;
 }
 
+export function normalizeTriggers(raw) {
+  const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  const out = [];
+  const seen = new Set();
+  for (const entry of arr) {
+    if (typeof entry !== "string") continue;
+    for (const part of entry.split(/[,，]/)) {
+      const t = part.trim();
+      if (!t) continue;
+      const k = t.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+export async function waitLmSync(ms = 500) {
+  if (!lmSyncPromise) return;
+  await Promise.race([lmSyncPromise, new Promise((r) => setTimeout(r, ms))]);
+}
+
 const KIND_ZH = { style: "畫風", character: "角色", clothing: "服裝", concept: "概念", pose: "姿勢", detail: "細節", lighting: "光影", other: "其他" };
 const KINDS = Object.entries(KIND_ZH);
 
@@ -72,15 +95,17 @@ export function init() {
       const loraName = canonical?.name || (e.data.name.endsWith(".safetensors") || e.data.name.endsWith(".pt") ? e.data.name : `${e.data.name}.safetensors`);
       const title = canonical?.title || e.data.title || e.data.name;
 
-      let triggers = Array.isArray(e.data.triggers) ? e.data.triggers : [];
-      if ((!triggers || !triggers.length) && canonical?.triggers?.length) {
-        triggers = canonical.triggers;
+      const hasBridgeTrigs = Array.isArray(e.data.triggers);
+      const bridgeTrigs = normalizeTriggers(e.data.triggers);
+      const canonicalTrigs = normalizeTriggers(
+        Array.isArray(canonical?.lm_triggers) && canonical.lm_triggers.length
+          ? canonical.lm_triggers
+          : canonical?.triggers
+      );
+      const flatTriggers = bridgeTrigs.length ? bridgeTrigs : canonicalTrigs;
+      if (canonical && hasBridgeTrigs && bridgeTrigs.length) {
+        canonical.lm_triggers = bridgeTrigs.slice();
       }
-
-      const flatTriggers = (Array.isArray(triggers) ? triggers : [triggers])
-        .flatMap((x) => (typeof x === "string" ? x.split(",") : []))
-        .map((s) => s.trim())
-        .filter(Boolean);
 
       const strength = parseFiniteNum(e.data.strength) ?? resolveLoraStrength(canonical, 1.0);
       const gen = await import("./gen.js");
@@ -108,7 +133,7 @@ export function init() {
             name: canonical?.name || (x.name.endsWith(".safetensors") || x.name.endsWith(".pt") ? x.name : `${x.name}.safetensors`),
             strength,
             title: x.title || canonical?.title || x.name,
-            triggers: x.triggers || canonical?.triggers || []
+            triggers: x.triggers || (canonical?.lm_triggers?.length ? canonical.lm_triggers : canonical?.triggers) || []
           };
         })
       });
@@ -175,6 +200,7 @@ export function onState(st) {
     const prev = prevByName.get(l.name);
     if (!prev) continue;
     if (l.lm_strength == null && prev.lm_strength != null) l.lm_strength = prev.lm_strength;
+    if (l.lm_triggers === undefined && prev.lm_triggers !== undefined) l.lm_triggers = prev.lm_triggers;
     if (!l.lm_preview_url && prev.lm_preview_url) l.lm_preview_url = prev.lm_preview_url;
   }
   if (st.online !== false && list.length && !lmMetaSynced && typeof fetch === "function") {
@@ -263,8 +289,10 @@ export function syncLmData() {
           if (!l.preview && !l.local_preview && found.preview_url) {
             l.lm_preview_url = found.preview_url;
           }
-          if ((!l.triggers || !l.triggers.length) && found.civitai?.trainedWords?.length) {
-            l.triggers = found.civitai.trainedWords;
+          const lmTrigs = normalizeTriggers(found.civitai?.trainedWords);
+          l.lm_triggers = lmTrigs;
+          if ((!l.triggers || !l.triggers.length) && lmTrigs.length) {
+            l.triggers = lmTrigs.slice();
           }
           if (found.folder && !l.folder) {
             l.folder = found.folder;
@@ -580,6 +608,7 @@ function openPickerMenu(e, l) {
 async function setMeta(l, patch, rerender) {
   Object.assign(l, await api("/api/loras/meta", { json: { name: l.name, ...patch } }));
   if (Object.prototype.hasOwnProperty.call(patch, "strength")) delete l.lm_strength;
+  if (Object.prototype.hasOwnProperty.call(patch, "triggers")) delete l.lm_triggers;
   if (rerender) await app.refreshState();
   if (!$("#loraPicker")?.hidden) renderPicker();
 }

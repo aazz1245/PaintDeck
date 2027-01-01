@@ -39,9 +39,15 @@ pub const MOSS_TE: &str = "qwen3.5_9b_w4a8_gptq.safetensors";
 pub const MOSS_TE_4B: &str = "Qwen3.5-4B_int8_convrot.safetensors";
 pub const MOSS_4B_ADAPTER: &str = "moss_qwen35_4b_to_9b_1600_train.safetensors";
 pub const MOSS_VAE: &str = "flux2-vae.safetensors";
+/// MOSS 局部重繪轉接器（yijunwang2/moss-anypaint Rank-32 LoRA，放 models\loras\moss\）
+pub const MOSS_ANYPAINT_LORA: &str = "moss\\moss_anypaint_rank32.safetensors";
+/// Krea 2 局部重繪轉接器（yijunwang2/krea2-anypaint Rank-32 LoRA，放 models\loras\krea2\）
+pub const KREA2_ANYPAINT_LORA: &str = "krea2\\krea2_anypaint_rank32.safetensors";
 /// Krea 2（Comfy-Org/Krea-2 的 ComfyUI 版檔案，ComfyUI 0.43 內建支援）：Qwen3-VL-4B 文字編碼器（CLIPLoader type krea2）＋
 /// 跟 Anima 同一顆 qwen_image_vae。官方 Turbo 範本：8 步、CFG 1、euler＋simple、負面＝ConditioningZeroOut（shift 1.15 是模型預設，不用另外接）
 pub const KREA2_TE: &str = "qwen3vl_4b_int8_convrot.safetensors";
+/// Krea 2 UWU 系列（v3.0 / v3.1 compact）專用 VAE：與 qwen_image_vae 同構兼容，ComfyUI 未安裝時由 comfy::pick_alternative 自動無縫回退 qwen_image_vae
+pub const KREA2_UWU_VAE: &str = "krea uwu vae.safetensors";
 /// SDXL 系（Illustrious、NoobAI、Pony）的預設負面詞：NoobAI-XL 1.1 官方說明的負面詞，拿掉 nsfw 和防獸人的那幾個
 pub const SDXL_NEG: &str = "worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands";
 
@@ -148,6 +154,18 @@ pub fn official_turbo_sigmas(denoise: f64) -> String {
         .map(|t| format!("{t:.6}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn has_anypaint_lora(p: &Value, key: &str) -> bool {
+    match p.get("loras") {
+        Some(Value::Array(ls)) => ls.iter().any(|l| {
+            let n = s(l.get("name"), "").to_lowercase().replace('-', "_");
+            l.get("enabled").map(|v| truthy(Some(v))).unwrap_or(true)
+                && f(l.get("strength"), 1.0) != 0.0
+                && n.contains(key)
+        }),
+        _ => false,
+    }
 }
 
 fn lllite(kind: &str) -> &'static str {
@@ -412,6 +430,8 @@ pub struct Graph {
     vae: Option<Ref>,
     /// MOSS 用 4B 文字編碼器（params.moss_te＝"4b"）
     moss_4b: bool,
+    /// Krea 2 UWU 系列模型（自動優先掛載 krea uwu vae.safetensors）
+    krea2_uwu: bool,
     /// MOSS-T.A.R.D 專屬畫師 Engram 上下文（由 model_chain 設好）
     mosstard: Option<MossTardCtx>,
 }
@@ -425,6 +445,7 @@ impl Graph {
             clip: None,
             vae: None,
             moss_4b: false,
+            krea2_uwu: false,
             mosstard: None,
         }
     }
@@ -436,6 +457,7 @@ impl Graph {
         self.family = fam.into();
         self.clip = None;
         self.vae = None;
+        self.krea2_uwu = false;
         self.mosstard = None;
     }
     fn moss(&self) -> bool {
@@ -508,6 +530,8 @@ impl Graph {
                 QWEN21_VAE
             } else if self.moss() {
                 MOSS_VAE
+            } else if self.krea2() && self.krea2_uwu {
+                KREA2_UWU_VAE
             } else {
                 VAE
             };
@@ -1051,8 +1075,8 @@ fn detail_steps(p: &Value, fam: &str, denoise: f64) -> Option<Value> {
     if fam != "krea2" {
         return None;
     }
-    let model = s(p.get("model"), "").to_lowercase();
-    if !model.contains("turbo") {
+    let model = s(p.get("model"), "");
+    if !crate::families::is_krea2_turbo_name(&model) && f(p.get("cfg"), 1.0) > 1.0 {
         return None;
     }
     let base = i(p.get("steps"), 8).max(1);
@@ -1577,6 +1601,7 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
     let step = if q { 32 } else { 16 };
     let mut g = Graph::new(&fam);
     g.moss_4b = s(p.get("moss_te"), "") == "4b";
+    g.krea2_uwu = fam == "krea2" && s(p.get("model"), "").to_lowercase().contains("uwu");
     let inp = |name: &Value| input_dir.join(name.as_str().unwrap_or(""));
     let empty = json!({});
 
@@ -1644,6 +1669,7 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             if raw_model.is_empty() || turbo_model.is_empty() {
                 return err("Krea 2 Hybrid 缺少 Raw 模型或 Turbo 模型");
             }
+            g.krea2_uwu = turbo_model.to_lowercase().contains("uwu") || raw_model.to_lowercase().contains("uwu");
             let (w0, h0) = (
                 snap(f(p.get("width"), 1728.0), 16, 256),
                 snap(f(p.get("height"), 2304.0), 16, 256),
@@ -1842,6 +1868,84 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                     json!({"image": mask_name, "channel": "red"}),
                 );
             }
+            let ip_method = s(
+                ip.get("method"),
+                if g.moss() || g.krea2() { "anypaint" } else { "lllite" },
+            );
+            if !outpaint && (g.moss() || g.krea2()) && matches!(ip_method, "" | "anypaint" | "dedicated") {
+                // MOSS / Krea 2 統一 AnyPaint 管線（yijunwang2 + alexw5702-afk）：
+                // 逐時間步鎖定非遮罩區像素，不走 ImageCompositeMasked 貼回；未手動掛載對應 AnyPaint LoRA 時自動補掛
+                let is_krea2 = g.krea2();
+                let mut wmask = full_mask.clone();
+                let grow = i(ip.get("grow"), 8);
+                if grow != 0 {
+                    wmask = g.add(
+                        "GrowMask",
+                        json!({"mask": wmask, "expand": grow, "tapered_corners": true}),
+                    );
+                }
+                let boundary = i(ip.get("boundary_redraw_px"), 32).clamp(0, 256);
+                let prep_cls = if is_krea2 { "Krea2AnyPaintPrepare" } else { "MOSSAnyPaintPrepare" };
+                let prep = g.add(
+                    prep_cls,
+                    json!({
+                        "source": orig,
+                        "generated_mask": wmask,
+                        "left": 0,
+                        "top": 0,
+                        "right": 0,
+                        "bottom": 0,
+                        "reference_max_edge": 384,
+                        "boundary_redraw_px": boundary,
+                    }),
+                );
+                let mut model = model_chain(&mut g, p, vec![]);
+                let (lora_key, lora_default) = if is_krea2 {
+                    ("krea2_anypaint", KREA2_ANYPAINT_LORA)
+                } else {
+                    ("moss_anypaint", MOSS_ANYPAINT_LORA)
+                };
+                if !has_anypaint_lora(p, lora_key) {
+                    model = g.add(
+                        "LoraLoaderModelOnly",
+                        json!({"model": model, "lora_name": lora_default, "strength_model": 1.0}),
+                    );
+                }
+                let patch_cls = if is_krea2 { "Krea2AnyPaintModelPatch" } else { "MOSSAnyPaintModelPatch" };
+                model = g.add(patch_cls, json!({"model": model, "kv_cache": true}));
+                let clip = g.clip();
+                let vae = g.vae();
+                let enc_cls = if is_krea2 { "Krea2AnyPaintEncode" } else { "MOSSAnyPaintEncode" };
+                let mut enc_inputs = json!({
+                    "clip": clip,
+                    "prompt": prompt,
+                    "vae": vae,
+                    "semantic_reference": Graph::slot(&prep, 0),
+                    "known_image": Graph::slot(&prep, 1),
+                    "keep_mask": Graph::slot(&prep, 3),
+                });
+                if is_krea2 {
+                    enc_inputs["vlm_reference"] = json!(true);
+                }
+                let enc = g.add(enc_cls, enc_inputs);
+                let pos = Graph::slot(&enc, 0);
+                let lat = Graph::slot(&enc, 1);
+                let neg = g.neg_text(&pos, &negative, f(p.get("cfg"), 0.0));
+                let smp = sample(
+                    &mut g,
+                    &model,
+                    &pos,
+                    &neg,
+                    &lat,
+                    p,
+                    seed,
+                    1.0,
+                    None,
+                    (ow, oh),
+                );
+                img = g.decode(&smp, ow, oh);
+                (w, h) = (ow, oh);
+            } else {
             let (rx, ry, rw, rh, region, rmask);
             if !outpaint && s(ip.get("area"), "") == "masked" {
                 let Some(bb) = mask_bbox(&inp(&mask_name))? else {
@@ -1878,7 +1982,7 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                 );
             }
             let mut lll = vec![];
-            if s(ip.get("method"), "lllite") == "lllite" && g.family == "anima" {
+            if matches!(s(ip.get("method"), "lllite"), "" | "lllite" | "dedicated") && g.family == "anima" {
                 lll.push(Lllite {
                     patch: lllite("inpaint").to_string(),
                     img: work.clone(),
@@ -1928,6 +2032,7 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             let cmask = g.mask_blur(&cmask, i(ip.get("blur"), 12));
             img = g.add("ImageCompositeMasked", json!({"destination": orig, "source": out, "x": rx, "y": ry, "resize_source": false, "mask": cmask}));
             (w, h) = (ow, oh);
+            }
         }
         "multiref" => {
             // 多圖參考：支援 Qwen 2.1（TextEncodeQwenImage21）、MOSS-Image（TextEncodeMOSSImageEdit + 編輯 LoRA）與 Krea 2（ComfyUI-Krea2-StyleTransfer 單圖／雙圖風格遷移）
@@ -2610,6 +2715,16 @@ mod tests {
         assert_eq!(by(&n_fp8, "VAELoader")[0]["inputs"]["vae_name"], VAE);
         assert_eq!(by(&n_fp8, "ConditioningZeroOut").len(), 1);
         assert_eq!(info_fp8["family"], "krea2");
+        // UWU 系列（v3.1 compact / v3.0）：VAELoader 自動指向 krea uwu vae.safetensors
+        for uwu_model in [
+            "Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors",
+            "Krea2 Anime_cgi_semireal  UWUv3_.safetensors",
+        ] {
+            let mut uwu = p.clone();
+            uwu["model"] = json!(uwu_model);
+            let (n_uwu, _) = build(&uwu, &dir, 0).unwrap();
+            assert_eq!(by(&n_uwu, "VAELoader")[0]["inputs"]["vae_name"], KREA2_UWU_VAE);
+        }
         // Raw（CFG > 1）：負面詞照常編碼
         let mut raw = p.clone();
         raw["cfg"] = json!(4);
@@ -3357,6 +3472,31 @@ mod tests {
         assert_eq!(info["family"], "krea2");
         assert_eq!(info["width"], 1728);
         assert_eq!(info["height"], 2304);
+        let vae_orig: Vec<_> = g.values().filter(|v| v["class_type"] == "VAELoader").collect();
+        assert_eq!(vae_orig[0]["inputs"]["vae_name"], VAE);
+        let (g_uwu, _) = build(
+            &json!({
+                "mode": "krea2_hybrid",
+                "prompt": "anime illustration of a girl",
+                "width": 1728,
+                "height": 2304,
+                "seed": 42,
+                "krea2_hybrid": {
+                    "raw_model": "krea2_anime_tuned_raw_fp8_scaled.safetensors",
+                    "turbo_model": "Krea2 Anime_cgi_semireal  UWUv3.1 compact.safetensors",
+                    "steps": 8,
+                    "split_step": 2,
+                    "raw_cfg": 2.5,
+                    "turbo_cfg": 1.0,
+                    "shift": 1.15
+                }
+            }),
+            Path::new("."),
+            0,
+        )
+        .unwrap();
+        let vae_uwu: Vec<_> = g_uwu.values().filter(|v| v["class_type"] == "VAELoader").collect();
+        assert_eq!(vae_uwu[0]["inputs"]["vae_name"], KREA2_UWU_VAE);
         let unets: Vec<_> = g.values().filter(|v| v["class_type"] == "UNETLoader").collect();
         assert_eq!(unets.len(), 2);
         let shifts: Vec<_> = g.values().filter(|v| v["class_type"] == "ModelSamplingFlux").collect();
@@ -3790,5 +3930,172 @@ mod tests {
         assert_eq!(g5.values().filter(|v| v["class_type"] == "UNETLoader").count(), 1);
         assert_eq!(g5.values().filter(|v| v["class_type"] == "MossTardPromptEncode").count(), 1);
         assert_eq!(g5.values().filter(|v| v["class_type"] == "ConditioningZeroOut").count(), 1);
+    }
+
+    #[test]
+    fn moss_anypaint_inpaint_graph() {
+        let dir = play_dir("moss_anypaint", 896, 1152, &[(200, 500, 700, 1080)]);
+        // 1. 預設走 MOSS AnyPaint：自動補掛 moss_anypaint_rank32.safetensors、走 Prepare/Encode/ModelPatch、不走 ImageCompositeMasked
+        let (g1, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "moss",
+                "model": "OneObsession_BASE_v2-INT8.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "1girl wearing sheer black pantyhose",
+                "negative": "",
+                "steps": 25,
+                "cfg": 3.5,
+                "seed": 77,
+                "inpaint": {"method": "anypaint", "grow": 10, "boundary_redraw_px": 24}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        let prep = by_class(&g1, "MOSSAnyPaintPrepare");
+        assert_eq!(prep.len(), 1);
+        assert_eq!(prep[0]["inputs"]["boundary_redraw_px"], 24);
+        assert_eq!(by_class(&g1, "MOSSAnyPaintEncode").len(), 1);
+        assert_eq!(by_class(&g1, "MOSSAnyPaintModelPatch").len(), 1);
+        assert_eq!(by_class(&g1, "ImageCompositeMasked").len(), 0);
+        assert_eq!(by_class(&g1, "GrowMask").len(), 1);
+        let loras = by_class(&g1, "LoraLoaderModelOnly");
+        assert_eq!(loras.len(), 1);
+        assert_eq!(loras[0]["inputs"]["lora_name"], MOSS_ANYPAINT_LORA);
+        assert_eq!(by_class(&g1, "KSampler")[0]["inputs"]["denoise"], 1.0);
+
+        // 2. 使用者已手動掛載 AnyPaint LoRA：不得重複補掛
+        let (g2, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "moss",
+                "model": "mossImage_base_pruned_int8.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "1girl wearing white stockings",
+                "negative": "",
+                "steps": 8,
+                "cfg": 1.0,
+                "seed": 78,
+                "loras": [{"name": "moss/moss_anypaint_rank32.safetensors", "strength": 1.0}],
+                "inpaint": {"method": "anypaint", "grow": 0}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(by_class(&g2, "LoraLoaderModelOnly").len(), 1);
+        assert_eq!(by_class(&g2, "GrowMask").len(), 0);
+        assert_eq!(by_class(&g2, "ConditioningZeroOut").len(), 1);
+
+        // 3. 明確選 latent：走一般遮罩重繪（SetLatentNoiseMask + ImageCompositeMasked）
+        let (g3, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "moss",
+                "model": "OneObsession_BASE_v2-INT8.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "black stockings",
+                "negative": "",
+                "steps": 25,
+                "cfg": 3.5,
+                "denoise": 0.75,
+                "seed": 79,
+                "inpaint": {"method": "latent", "area": "full", "grow": 8, "blur": 12}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(by_class(&g3, "MOSSAnyPaintPrepare").len(), 0);
+        assert_eq!(by_class(&g3, "SetLatentNoiseMask").len(), 1);
+        assert_eq!(by_class(&g3, "ImageCompositeMasked").len(), 1);
+    }
+
+    #[test]
+    fn krea2_anypaint_inpaint_graph() {
+        let dir = play_dir("krea2_anypaint", 1024, 1536, &[(220, 620, 760, 1440)]);
+        // 1. 預設走 Krea 2 AnyPaint：自動補掛 krea2_anypaint_rank32.safetensors、vlm_reference=true、不走 ImageCompositeMasked
+        let (g1, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "krea2",
+                "model": "Krea2_Anime_Key_Visual_turbo_int8_convrot.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "anime girl wearing black sheer pantyhose",
+                "negative": "",
+                "steps": 8,
+                "cfg": 1.0,
+                "seed": 88,
+                "inpaint": {"method": "anypaint", "grow": 12, "boundary_redraw_px": 28}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        let prep = by_class(&g1, "Krea2AnyPaintPrepare");
+        assert_eq!(prep.len(), 1);
+        assert_eq!(prep[0]["inputs"]["boundary_redraw_px"], 28);
+        let enc = by_class(&g1, "Krea2AnyPaintEncode");
+        assert_eq!(enc.len(), 1);
+        assert_eq!(enc[0]["inputs"]["vlm_reference"], true);
+        assert_eq!(by_class(&g1, "Krea2AnyPaintModelPatch").len(), 1);
+        assert_eq!(by_class(&g1, "ImageCompositeMasked").len(), 0);
+        assert_eq!(by_class(&g1, "ConditioningZeroOut").len(), 1);
+        let loras = by_class(&g1, "LoraLoaderModelOnly");
+        assert_eq!(loras.len(), 1);
+        assert_eq!(loras[0]["inputs"]["lora_name"], KREA2_ANYPAINT_LORA);
+        assert_eq!(by_class(&g1, "KSampler")[0]["inputs"]["denoise"], 1.0);
+
+        // 2. 手動已掛載 Krea2 AnyPaint LoRA：不得重複補掛
+        let (g2, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "krea2",
+                "model": "krea2_anime_tuned_turbo_fp8_scaled.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "anime girl wearing white stockings",
+                "negative": "",
+                "steps": 8,
+                "cfg": 1.0,
+                "seed": 89,
+                "loras": [{"name": "krea2/krea2_anypaint_rank32.safetensors", "strength": 1.0}],
+                "inpaint": {"method": "dedicated", "grow": 0}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(by_class(&g2, "LoraLoaderModelOnly").len(), 1);
+        assert_eq!(by_class(&g2, "GrowMask").len(), 0);
+
+        // 3. 明確選 latent：走一般遮罩重繪
+        let (g3, _) = build(
+            &json!({
+                "mode": "inpaint",
+                "family": "krea2",
+                "model": "Krea2_Anime_Key_Visual_turbo_int8_convrot.safetensors",
+                "init_image": "in.png",
+                "mask": "m0.png",
+                "prompt": "black stockings",
+                "negative": "",
+                "steps": 8,
+                "cfg": 1.0,
+                "denoise": 0.7,
+                "seed": 90,
+                "inpaint": {"method": "latent", "area": "full", "grow": 8, "blur": 12}
+            }),
+            &dir,
+            0,
+        )
+        .unwrap();
+        assert_eq!(by_class(&g3, "Krea2AnyPaintPrepare").len(), 0);
+        assert_eq!(by_class(&g3, "SetLatentNoiseMask").len(), 1);
+        assert_eq!(by_class(&g3, "ImageCompositeMasked").len(), 1);
     }
 }
