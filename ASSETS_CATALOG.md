@@ -1,6 +1,6 @@
 # 本机 ComfyUI 模型、LoRA 与插件完整清单
 
-> 自动盘点时间：`2027-01-02 00:34`  
+> 自动盘点时间：`2027-01-02 00:44`  
 > **链接收录原则**：
 > - **模型 / LoRA**：优先从本地 LoRA 管理器元数据（`.metadata.json` / `.civitai.info`）提取 Civitai 原始链接，并结合 PaintDeck／ComfyUI-Manager 清单与已核验的 Hugging Face／GitHub 官方仓库补齐原始下载地址；纯本地、自训或无可靠公开源的条目仅写名称，不臆造链接。
 > - **ComfyUI 插件**：从各插件 `.git/config` 或 `pyproject.toml` 直接提取 GitHub 官方仓库地址；PaintDeck 内置本地节点统一指向 [aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)。
@@ -9,14 +9,14 @@
 
 | 类别 | 总数量 | 已附原始链接 | 仅名称（本地／无链接） |
 |---|---:|---:|---:|
-| **LoRA 模型** | 128 | 124 | 4 |
-| **主模型与组件** | 103 | 72 | 31 |
+| **LoRA 模型** | 126 | 123 | 3 |
+| **主模型与组件** | 86 | 65 | 21 |
 | **ComfyUI 插件** | 44 | 44 | 0 |
-| **合计** | **275** | **240** | **35** |
+| **合计** | **256** | **232** | **24** |
 
 ---
 
-## 一、LoRA 模型清单（共 128 个，含原始链接 124 个）
+## 一、LoRA 模型清单（共 126 个，含原始链接 123 个）
 
 ### `loras/anima`（3）
 
@@ -234,23 +234,11 @@
 | Moss/Anima-style-微写实动漫/整体细节优化 | `mossE794BBE9A38EE58D8AE58699E5.e9d8bf92be4e874109dcbb4af8574fd2.safetensors` | 138.4 MB | MOSS Image | [C站模型页](https://civitai.com/models/2862334?modelVersionId=3531305) · [原始直链](https://civitai.com/api/download/models/3531305) |
 | [Moss/Krea2]LzzyHale style | `MossKrea2Lzzyhale_mossBaseV2Preview.safetensors` | 138.5 MB | MOSS Image | [C站模型页](https://civitai.com/models/3045511?modelVersionId=3522972) · [原始直链](https://civitai.com/api/download/models/3522972) |
 
-### `loras/qwen`（1）
-
-| 名称 | 文件名 | 大小 | 底模 | 原始下载／仓库链接 |
-|---|---|---:|---|---|
-| Qwen Image Edit Lightning | `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | 810.2 MB | Qwen | [C站模型页](https://civitai.com/models/2047657?modelVersionId=2552889) · [原始直链](https://civitai.com/api/download/models/2552889) |
-
-### `loras/qwen/VNCCS`（1）
-
-| 名称 | 文件名 | 大小 | 底模 | 原始下载／仓库链接 |
-|---|---|---:|---|---|
-| VNCCS_QIE2511_PoseStudio_ART_V5.9.5 | `VNCCS_QIE2511_PoseStudio_ART_V5.9.5.safetensors` | 1.10 GB | Unknown | — |
-
 ---
 
-## 二、主模型与功能组件清单（共 103 个，含原始链接 72 个）
+## 二、主模型与功能组件清单（共 86 个，含原始链接 65 个）
 
-### 扩散主模型（Diffusion Models / UNET） — `models/diffusion_models`（14）
+### 扩散主模型（Diffusion Models / UNET） — `models/diffusion_models`（13）
 
 | 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
 |---|---|---:|---|
@@ -265,7 +253,6 @@
 | MOSS Image | `mossImage_base_pruned_int8.safetensors` | 5.04 GB | [C站模型页](https://civitai.com/models/3005406?modelVersionId=3409868) · [原始直链](https://civitai.com/api/download/models/3409868) |
 | MOSS-T.A.R.D v1.0 (5,002 Artists) | `MossTard_v1_int8_convrot.safetensors` | 5.19 GB | [C站模型页](https://civitai.com/models/3083491?modelVersionId=3516855) · [原始直链](https://civitai.com/api/download/models/3516855) |
 | One obsession_MOSS | `OneObsession_BASE_v2-INT8.safetensors` | 5.04 GB | [C站模型页](https://civitai.com/models/3039453?modelVersionId=3515058) · [原始直链](https://civitai.com/api/download/models/3515058) |
-| seedvr2_7b_sharp_int8_convrot | `seedvr2_7b_sharp_int8_convrot.safetensors` | 7.76 GB | — |
 | SilvermoonMix-Anima-Evolved [2.9B/2B] | `silvermoonmixAnimaEvolved_v2329B_bf16.safetensors` | 5.44 GB | [C站模型页](https://civitai.com/models/2639339?modelVersionId=3335123) · [原始直链](https://civitai.com/api/download/models/3335123) |
 | SilvermoonMix-Anima-Evolved [2.9B/2B] | `silvermoonmixAnimaEvolved_v2329BTurbo.safetensors` | 5.44 GB | [C站模型页](https://civitai.com/models/2639339?modelVersionId=3335132) · [原始直链](https://civitai.com/api/download/models/3335132) |
 
@@ -286,7 +273,7 @@
 | qwen3vl_4b_int8_convrot | `qwen3vl_4b_int8_convrot.safetensors` | 4.88 GB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Krea-2) · [原始直链](https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_int8_convrot.safetensors) |
 | qwen_3_06b_base | `qwen_3_06b_base.safetensors` | 1.11 GB | [HuggingFace 仓库](https://huggingface.co/circlestone-labs/Anima) · [原始直链](https://huggingface.co/circlestone-labs/Anima/resolve/f973fc41ec7545364ac9776c2440285f43ff2a30/split_files/text_encoders/qwen_3_06b_base.safetensors) |
 
-### VAE 解码器（VAE） — `models/vae`（5）
+### VAE 解码器（VAE） — `models/vae`（4）
 
 | 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
 |---|---|---:|---|
@@ -294,18 +281,12 @@
 | minimax_h3_audio_vae_fp32 | `minimax_h3_audio_vae_fp32.safetensors` | 577.2 MB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/MiniMax-H3) · [原始直链](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/912b6e38b2092ec4d2e86d24183e0d59ea059d48/vae/minimax_h3_audio_vae_fp32.safetensors) |
 | minimax_h3_video_vae_int8_convrot | `minimax_h3_video_vae_int8_convrot.safetensors` | 2.62 GB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/MiniMax-H3) · [原始直链](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/912b6e38b2092ec4d2e86d24183e0d59ea059d48/vae/minimax_h3_video_vae_int8_convrot.safetensors) |
 | qwen_image_vae | `qwen_image_vae.safetensors` | 242.0 MB | [HuggingFace 仓库](https://huggingface.co/circlestone-labs/Anima) · [原始直链](https://huggingface.co/circlestone-labs/Anima/resolve/f973fc41ec7545364ac9776c2440285f43ff2a30/split_files/vae/qwen_image_vae.safetensors) |
-| seedvr2_ema_vae_fp16 | `seedvr2_ema_vae_fp16.safetensors` | 478.1 MB | — |
 
-### 控制网（ControlNet） — `models/controlnet`（16）
+### 控制网（ControlNet） — `models/controlnet`（11）
 
 | 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
 |---|---|---:|---|
 | animaTileRepair_v20 | `animaTileRepair_v20.safetensors` | 89.7 MB | — |
-| chenkinUnicontrolXL_v10 | `chenkinUnicontrolXL_v10.safetensors` | 2.34 GB | — |
-| controlnetxlCNXL_xinsirCnUnionPromax | `controlnetxlCNXL_xinsirCnUnionPromax.safetensors` | 2.34 GB | — |
-| illustriousXLCanny_v10 | `illustriousXLCanny_v10.safetensors` | 4.66 GB | — |
-| noobaiXLControlnet_epsTile | `noobaiXLControlnet_epsTile.safetensors` | 4.66 GB | — |
-| xinsirOntrolnetTile_v10 | `xinsirOntrolnetTile_v10.safetensors` | 2.33 GB | — |
 | anima-lllite-any-test-like-1-step1000 | `Anima-LLLite/anima-lllite-any-test-like-1-step1000.safetensors` | 15.6 MB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Anima-LLLite) · [原始直链](https://huggingface.co/Comfy-Org/Anima-LLLite/resolve/main/model_patches/anima-lllite-any-test-like-1-step1000.safetensors) |
 | anima-lllite-any-test-like-1-step2000 | `Anima-LLLite/anima-lllite-any-test-like-1-step2000.safetensors` | 15.6 MB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Anima-LLLite) · [原始直链](https://huggingface.co/Comfy-Org/Anima-LLLite/resolve/main/model_patches/anima-lllite-any-test-like-1-step2000.safetensors) |
 | anima-lllite-any-test-like-v2-beta-epoch-03 | `Anima-LLLite/anima-lllite-any-test-like-v2-beta-epoch-03.safetensors` | 15.6 MB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Anima-LLLite) · [原始直链](https://huggingface.co/Comfy-Org/Anima-LLLite/resolve/main/model_patches/anima-lllite-any-test-like-v2-beta-epoch-03.safetensors) |
@@ -343,7 +324,7 @@
 | RealESRGAN_x4plus_anime_6B | `RealESRGAN_x4plus_anime_6B.pth` | 17.1 MB | [GitHub 仓库](https://github.com/xinntao/Real-ESRGAN) · [原始直链](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth) |
 | remacri_original | `remacri_original.safetensors` | 63.8 MB | — |
 
-### 检测框模型（Ultralytics / YOLO） — `models/ultralytics`（18）
+### 检测框模型（Ultralytics / YOLO） — `models/ultralytics`（17）
 
 | 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
 |---|---|---:|---|
@@ -362,7 +343,6 @@
 | ntd11_anime_nsfw_segm_v5-variant1 | `bbox/ntd11_anime_nsfw_segm_v5-variant1.pt` | 19.6 MB | — |
 | PitHandDetailer-v1b-seg | `bbox/PitHandDetailer-v1b-seg.pt` | 22.7 MB | — |
 | PitHandDetailer-v2-Test-v9c | `bbox/PitHandDetailer-v2-Test-v9c.pt` | 53.6 MB | — |
-| sam3.1_multiplex_fp16 | `bbox/sam3.1_multiplex_fp16.safetensors` | 1.63 GB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/sam3.1) · [原始直链](https://huggingface.co/Comfy-Org/sam3.1/resolve/7bb8374780a725b4353ed31f3a9395c9742b5621/checkpoints/sam3.1_multiplex_fp16.safetensors) |
 | yoloV11mEyesbbox_v20 | `bbox/yoloV11mEyesbbox_v20.pt` | 38.7 MB | — |
 | person_yolov8m-seg | `segm/person_yolov8m-seg.pt` | 52.3 MB | [HuggingFace 仓库](https://huggingface.co/Bingsu/adetailer) · [原始直链](https://huggingface.co/Bingsu/adetailer/resolve/main/person_yolov8m-seg.pt) |
 
@@ -403,26 +383,6 @@
 |---|---|---:|---|
 | model | `RMBG-2.0/model.safetensors` | 843.9 MB | [HuggingFace 仓库](https://huggingface.co/briaai/RMBG-2.0) · [原始直链](https://huggingface.co/briaai/RMBG-2.0/resolve/main/model.safetensors) |
 
-### 去背模型（BiRefNet） — `models/birefnet`（1）
-
-| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
-|---|---|---:|---|
-| model | `BiRefNet_lite/model.safetensors` | 169.4 MB | [HuggingFace 仓库](https://huggingface.co/ZhengPeng7/BiRefNet_lite) · [原始直链](https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors) |
-
-### SeedVR2 放大模型 — `models/SEEDVR2`（2）
-
-| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
-|---|---|---:|---|
-| ema_vae_fp16 | `ema_vae_fp16.safetensors` | 478.1 MB | — |
-| seedvr2_ema_3b-Q4_K_M | `seedvr2_ema_3b-Q4_K_M.gguf` | 1.86 GB | [HuggingFace 仓库](https://huggingface.co/cmeka/SeedVR2-GGUF) · [原始直链](https://huggingface.co/cmeka/SeedVR2-GGUF/resolve/main/seedvr2_ema_3b-Q4_K_M.gguf) |
-
-### GroundingDINO 检测模型 — `models/grounding-dino`（2）
-
-| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
-|---|---|---:|---|
-| groundingdino_swinb_cogcoor | `groundingdino_swinb_cogcoor.pth` | 894.6 MB | [HuggingFace 仓库](https://huggingface.co/ShilongLiu/GroundingDINO) · [原始直链](https://huggingface.co/ShilongLiu/GroundingDINO/resolve/main/groundingdino_swinb_cogcoor.pth) |
-| groundingdino_swint_ogc | `groundingdino_swint_ogc.pth` | 661.8 MB | [HuggingFace 仓库](https://huggingface.co/ShilongLiu/GroundingDINO) · [原始直链](https://huggingface.co/ShilongLiu/GroundingDINO/resolve/main/groundingdino_swint_ogc.pth) |
-
 ### Forbidden Vision 视觉模型 — `models/forbidden_vision`（4）
 
 | 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
@@ -438,20 +398,6 @@
 |---|---|---:|---|
 | depth_anything_3_mono_large | `depth_anything_3_mono_large.safetensors` | 1.24 GB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Depth-Anything-3) · [原始直链](https://huggingface.co/Comfy-Org/Depth-Anything-3/resolve/1aaeea516f22fb2f4c7fae761c8ed470c6cf9f93/geometry_estimation/depth_anything_3_mono_large.safetensors) |
 | depth_anything_DA3NESTED_GIANT_LARGE | `depth_anything_DA3NESTED_GIANT_LARGE.safetensors` | 6.30 GB | — |
-
-### SAM 3D Body 模型 — `models/sam3dbody`（2）
-
-| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
-|---|---|---:|---|
-| model | `model.ckpt` | 1.96 GB | [HuggingFace 仓库](https://huggingface.co/facebook/sam-3d-body-dinov3) · [原始直链](https://huggingface.co/facebook/sam-3d-body-dinov3/resolve/main/model.ckpt) |
-| mhr_model | `assets/mhr_model.pt` | 663.9 MB | [HuggingFace 仓库](https://huggingface.co/facebook/sam-3d-body-dinov3/tree/main/assets) |
-
-### ONNX 通用模型 — `models/onnx`（2）
-
-| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
-|---|---|---:|---|
-| cl_tagger_1_02 | `cl_tagger/cl_tagger_1_02.onnx` | 1.33 GB | — |
-| model_optimized | `cl_tagger/model_optimized.onnx` | 1.33 GB | — |
 
 ---
 
