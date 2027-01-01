@@ -32,7 +32,11 @@ test("Anima / Krea 2 / MOSS 三家族局部重繪前端統一兩檔視圖與動�
   assert.match(genJs, /if \(F\("ipBlurRow"\)\) F\("ipBlurRow"\)\.hidden = useAnyPaint;/);
   assert.match(genJs, /if \(F\("ipAnyBoundaryRow"\)\) F\("ipAnyBoundaryRow"\)\.hidden = !useAnyPaint;/);
   assert.match(genJs, /if \(F\("denoiseBox"\) && isInpaint\) F\("denoiseBox"\)\.hidden = useDedicated;/);
-  assert.match(genJs, /boundary_redraw_px: \+\(F\("ipAnyBoundary"\)\?\.value \?\? 32\)/);
+  assert.match(genJs, /boundary_redraw_px: \+\(F\("ipAnyBoundary"\)\?\.value \?\? 0\)/);
+  assert.match(genJs, /dedicated:\s*\{\s*ipGrow:\s*8,\s*ipAnyBoundary:\s*0\s*\}/);
+  assert.match(genJs, /latent:\s*\{\s*ipGrow:\s*4,\s*ipBlur:\s*10,\s*ipPad:\s*128\s*\}/);
+  assert.match(genJs, /applyInpaintMethodDefaults\(v\)/);
+  assert.match(html, /id="ipAnyBoundary" min="0" max="128" step="4" value="0"/);
 });
 
 test("局部重繪模式精簡隱藏無關面板並突出畫遮罩按鈕", () => {

@@ -411,6 +411,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/generate", post(api_gen::generate))
         .route("/api/detail", post(api_play::detail))
         .route("/api/mask/auto", post(api_play::auto_mask))
+        .route("/api/mask/vl/status", get(api_play::vl_mask_status))
+        .route("/api/mask/vl/download", post(api_play::vl_mask_download))
         .route("/api/play/models", get(api_play::models))
         .route("/api/play/save_grid", post(api_play::save_grid))
         .route("/api/jobs", get(api_gen::jobs_list))

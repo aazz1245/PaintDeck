@@ -1027,6 +1027,90 @@ pub fn sam3_boxes_detect_graph(
     (g.nodes, crops)
 }
 
+/// Qwen3-VL 4B 定位結果 → 高解析局部裁切 + SAM 3.1 框／點聯合精摳節點圖。
+/// 每個定位區域先做適度外擴裁切，把原圖 bbox 與正負引導點平移為裁切區局部像素座標，
+/// 透過 PrimitiveBoundingBox + PrimitiveString（positive_coords／negative_coords）送入原生 SAM3_Detect，
+/// 且使用 individual_masks=false 確保 1 個定位區嚴格對應 1 張 PreviewImage，方便精準貼回原圖座標。
+pub fn sam3_grounded_detect_graph(
+    image: &str,
+    regions: &[crate::pe::VlGroundingRegion],
+    iw: u32,
+    ih: u32,
+    threshold: f64,
+    use_points: bool,
+    sam_label: Option<&str>,
+) -> (Map<String, Value>, Vec<(u32, u32, u32, u32)>) {
+    let mut g = Graph::new("anima");
+    let ck = g.add("CheckpointLoaderSimple", json!({"ckpt_name": SAM3_CKPT}));
+    let li = g.add("LoadImage", json!({"image": image}));
+    let cond = sam_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|txt| g.add("CLIPTextEncode", json!({"text": txt, "clip": Graph::slot(&ck, 1)})));
+    let th = threshold.clamp(0.05, 0.95);
+    let max_w = iw.max(1);
+    let max_h = ih.max(1);
+    let mut crops = Vec::with_capacity(regions.len());
+
+    for reg in regions {
+        let (x, y, w, h) = reg.bbox;
+        let bw = w.max(1).min(max_w);
+        let bh = h.max(1).min(max_h);
+        let bx = x.min(max_w.saturating_sub(1));
+        let by = y.min(max_h.saturating_sub(1));
+        let pad = 40u32.max(bw.max(bh) / 3);
+        let cx0 = bx.saturating_sub(pad);
+        let cy0 = by.saturating_sub(pad);
+        let cx1 = bx.saturating_add(bw).saturating_add(pad).min(max_w);
+        let cy1 = by.saturating_add(bh).saturating_add(pad).min(max_h);
+        let cw = cx1.saturating_sub(cx0).max(1);
+        let ch = cy1.saturating_sub(cy0).max(1);
+        let rx = bx.saturating_sub(cx0);
+        let ry = by.saturating_sub(cy0);
+        let rw = bw.min(cw.saturating_sub(rx)).max(1);
+        let rh = bh.min(ch.saturating_sub(ry)).max(1);
+
+        let crop = g.add("ImageCrop", json!({"image": li, "x": cx0, "y": cy0, "width": cw, "height": ch}));
+        let bb = g.add("PrimitiveBoundingBox", json!({"x": rx, "y": ry, "width": rw, "height": rh}));
+
+        let mut det_inputs = json!({
+            "model": ck,
+            "image": crop,
+            "bboxes": bb,
+            "threshold": th,
+            "refine_iterations": 2,
+            "individual_masks": false
+        });
+        if let Some(c) = &cond {
+            det_inputs["conditioning"] = c.clone();
+        }
+        if use_points {
+            let to_local = |pts: &[(u32, u32)]| -> Vec<Value> {
+                pts.iter()
+                    .filter(|&&(px, py)| px >= cx0 && px < cx1 && py >= cy0 && py < cy1)
+                    .map(|&(px, py)| json!({"x": px - cx0, "y": py - cy0}))
+                    .collect()
+            };
+            let pos = to_local(&reg.pos_points);
+            if !pos.is_empty() {
+                let ps = g.add("PrimitiveString", json!({"value": Value::Array(pos).to_string()}));
+                det_inputs["positive_coords"] = ps;
+            }
+            let neg = to_local(&reg.neg_points);
+            if !neg.is_empty() {
+                let ns = g.add("PrimitiveString", json!({"value": Value::Array(neg).to_string()}));
+                det_inputs["negative_coords"] = ns;
+            }
+        }
+
+        let det = g.add("SAM3_Detect", det_inputs);
+        let mi = g.add("MaskToImage", json!({"mask": det}));
+        g.add("PreviewImage", json!({"images": mi}));
+        crops.push((cx0, cy0, cw, ch));
+    }
+    (g.nodes, crops)
+}
+
 /// SAM 修臉預設通用眼部精修提示詞（全修臉入口統一使用，聚焦眼睛與五官細節、杜絕全身／背景詞干擾）
 pub const DEFAULT_FACE_DETAIL_PROMPT: &str = "detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face";
 /// SAM 修手預設通用手部精修提示詞（全修手入口統一使用，聚焦手指結構與自然解剖、杜絕全身／背景詞干擾）
@@ -3629,6 +3713,28 @@ mod tests {
             assert_eq!(d["inputs"]["individual_masks"], true);
         }
         assert_eq!(gs.values().filter(|v| v["class_type"] == "PreviewImage").count(), 2);
+    }
+
+    #[test]
+    fn sam3_grounded_detect_graph_wires_points_and_crops() {
+        let reg = crate::pe::VlGroundingRegion {
+            bbox: (120, 800, 620, 1000),
+            pos_points: vec![(430, 1300), (520, 1500)],
+            neg_points: vec![(760, 1100), (10, 10)], // (10,10) 在裁切區外應自動過濾
+        };
+        let (g, crops) = sam3_grounded_detect_graph("girl.png", &[reg], 1254, 2000, 0.35, true, Some("black stockings"));
+        assert_eq!(crops.len(), 1);
+        assert_eq!(g.values().filter(|v| v["class_type"] == "ImageCrop").count(), 1);
+        assert_eq!(g.values().filter(|v| v["class_type"] == "PrimitiveBoundingBox").count(), 1);
+        let strs: Vec<_> = g.values().filter(|v| v["class_type"] == "PrimitiveString").collect();
+        assert_eq!(strs.len(), 2, "正負點應各自透過 PrimitiveString 接入 SAM3_Detect");
+        let det = g.values().find(|v| v["class_type"] == "SAM3_Detect").unwrap();
+        assert!(det["inputs"].get("bboxes").is_some());
+        assert!(det["inputs"].get("positive_coords").is_some());
+        assert!(det["inputs"].get("negative_coords").is_some());
+        assert!(det["inputs"].get("conditioning").is_some());
+        assert_eq!(det["inputs"]["individual_masks"], false);
+        assert_eq!(det["inputs"]["refine_iterations"], 2);
     }
 
     #[test]

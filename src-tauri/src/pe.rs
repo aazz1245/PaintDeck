@@ -38,6 +38,156 @@ pub const MMPROJ_BUTTON: &str = "下載讀圖檔";
 /// 「下載讀圖檔」要抓的檔：（存到哪, 網址, 大小, sha256）
 pub type MmprojGet = (PathBuf, String, u64, Option<String>);
 
+/// 遮罩編輯器「精準選區」專用的 Qwen3-VL-4B-Instruct（INT8 / Q8_0 + F16 mmproj）官方 GGUF 下載來源
+pub const VL_GROUNDING_MODEL_NAME: &str = "Qwen3VL-4B-Instruct-Q8_0.gguf";
+pub const VL_GROUNDING_MODEL_URL: &str =
+    "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q8_0.gguf";
+pub const VL_GROUNDING_MODEL_SIZE: u64 = 4_280_406_144;
+pub const VL_GROUNDING_MODEL_SHA: &str =
+    "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1";
+
+pub const VL_GROUNDING_MMPROJ_NAME: &str = "mmproj-Qwen3VL-4B-Instruct-F16.gguf";
+pub const VL_GROUNDING_MMPROJ_URL: &str =
+    "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf";
+pub const VL_GROUNDING_MMPROJ_SIZE: u64 = 836_180_256;
+pub const VL_GROUNDING_MMPROJ_SHA: &str =
+    "256f3a43bd4205ffef48d6b92715e1e70b5b0e9aef06522584967513a9985331";
+
+/// Qwen3-VL 4B 視覺定位解析後的單一區域（原圖真實像素座標）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VlGroundingRegion {
+    /// (x, y, width, height) in original image pixel coordinates
+    pub bbox: (u32, u32, u32, u32),
+    /// 落在目標主體內部的正樣本點 [(x, y), ...]
+    pub pos_points: Vec<(u32, u32)>,
+    /// 落在鄰近易黏連干擾物（如黑裙／黑靴）上的負樣本點 [(x, y), ...]
+    pub neg_points: Vec<(u32, u32)>,
+}
+
+/// Qwen3-VL 4B 視覺定位完整輸出
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VlGroundingOutput {
+    pub sam_label: String,
+    pub targets: Vec<VlGroundingRegion>,
+}
+
+/// 是否為遮罩精準定位專用的 Qwen3-VL-4B 主模型（不混入一般 9B/35B 改寫選單）
+pub fn is_vl_grounding_model(name: &str) -> bool {
+    let n = name.to_lowercase();
+    !n.contains("mmproj") && n.contains("qwen3") && n.contains("vl") && n.contains("4b")
+}
+
+/// 是否為 Qwen3-VL-4B 專用的 mmproj 視覺投影檔
+pub fn is_vl_grounding_mmproj(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("mmproj") && n.contains("qwen3") && n.contains("vl") && n.contains("4b")
+}
+
+/// 擷取 JSON 主體並將 Qwen3-VL 的 0..1000 歸一化座標換算成原圖像素區域
+pub fn parse_vl_grounding_response(raw: &str, iw: u32, ih: u32) -> Result<VlGroundingOutput, String> {
+    let cleaned = raw.trim();
+    let start = cleaned.find('{').ok_or_else(|| "Qwen3-VL 沒有回傳有效的定位 JSON".to_string())?;
+    let end = cleaned.rfind('}').ok_or_else(|| "Qwen3-VL 回傳的定位 JSON 不完整".to_string())?;
+    let slice = &cleaned[start..=end];
+    let val: Value = serde_json::from_str(slice)
+        .map_err(|e| format!("解析 Qwen3-VL 定位結果失敗：{e}"))?;
+
+    let sam_label = val
+        .get("sam_label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+
+    let to_px = |v: f64, dim: u32| -> u32 {
+        let clamped = v.clamp(0.0, 1000.0);
+        ((clamped / 1000.0) * (dim as f64)).round().clamp(0.0, dim as f64) as u32
+    };
+    let parse_box = |arr: &[Value]| -> Option<(u32, u32, u32, u32)> {
+        if arr.len() < 4 {
+            return None;
+        }
+        let x1 = arr[0].as_f64()?;
+        let y1 = arr[1].as_f64()?;
+        let x2 = arr[2].as_f64()?;
+        let y2 = arr[3].as_f64()?;
+        let (lx, rx) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+        let (ty, by) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
+        let px0 = to_px(lx, iw).min(iw.saturating_sub(1));
+        let py0 = to_px(ty, ih).min(ih.saturating_sub(1));
+        let px1 = to_px(rx, iw).max(px0 + 1).min(iw);
+        let py1 = to_px(by, ih).max(py0 + 1).min(ih);
+        let bw = px1.saturating_sub(px0);
+        let bh = py1.saturating_sub(py0);
+        let total = (iw as u64).saturating_mul(ih as u64).max(1);
+        if (bw as u64).saturating_mul(bh as u64) * 2000 < total {
+            return None;
+        }
+        Some((px0, py0, bw, bh))
+    };
+    let parse_pts = |v: Option<&Value>| -> Vec<(u32, u32)> {
+        let mut out = vec![];
+        let Some(arr) = v.and_then(Value::as_array) else { return out };
+        for item in arr {
+            if let Some(pair) = item.as_array() {
+                if pair.len() >= 2 {
+                    if let (Some(x), Some(y)) = (pair[0].as_f64(), pair[1].as_f64()) {
+                        out.push((
+                            to_px(x, iw).min(iw.saturating_sub(1)),
+                            to_px(y, ih).min(ih.saturating_sub(1)),
+                        ));
+                    }
+                }
+            }
+            if out.len() >= 8 {
+                break;
+            }
+        }
+        out
+    };
+
+    let mut targets = vec![];
+    if let Some(list) = val.get("targets").and_then(Value::as_array) {
+        for item in list {
+            let Some(bb) = item
+                .get("bbox")
+                .or_else(|| item.get("bbox_2d"))
+                .and_then(Value::as_array)
+                .and_then(|a| parse_box(a))
+            else {
+                continue;
+            };
+            let pos_points = parse_pts(item.get("pos_points").or_else(|| item.get("positive_points")));
+            let neg_points = parse_pts(item.get("neg_points").or_else(|| item.get("negative_points")));
+            targets.push(VlGroundingRegion { bbox: bb, pos_points, neg_points });
+            if targets.len() >= 6 {
+                break;
+            }
+        }
+    } else if let Some(boxes) = val.get("boxes").or_else(|| val.get("bboxes")).and_then(Value::as_array) {
+        for b in boxes {
+            if let Some(bb) = b.as_array().and_then(|a| parse_box(a)) {
+                targets.push(VlGroundingRegion { bbox: bb, pos_points: vec![], neg_points: vec![] });
+                if targets.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    } else if let Some(bb) = val.get("bbox").or_else(|| val.get("bbox_2d")).and_then(Value::as_array).and_then(|a| parse_box(a)) {
+        targets.push(VlGroundingRegion {
+            bbox: bb,
+            pos_points: parse_pts(val.get("pos_points")),
+            neg_points: parse_pts(val.get("neg_points")),
+        });
+    }
+
+    if targets.is_empty() {
+        return Err("Qwen3-VL 在畫面中找不到符合描述的區域，請試著換更明確的說法".into());
+    }
+    Ok(VlGroundingOutput { sam_label, targets })
+}
+
 /// 任務 → (系統提示詞檔, 用哪個模型)。改寫、微調、中文摘要都可以用目前已載入的模型，只有讀圖一定要 i2i
 pub fn task_info(task: &str) -> Option<(&'static str, &'static str)> {
     Some(match task {
@@ -1110,6 +1260,20 @@ impl Core {
             None => (kind, None),
         };
         let kind = general_kind(kind);
+        if kind == "vl_grounding" {
+            let (model, mmproj) = self.vl_grounding_pair();
+            let model = model.ok_or_else(|| {
+                PeError(format!(
+                    "找不到 Qwen3-VL 4B（INT8）定位模型（{VL_GROUNDING_MODEL_NAME}，請放進 {dir} 或在遮罩視窗點「一鍵安裝」）"
+                ))
+            })?;
+            let mmproj = mmproj.ok_or_else(|| {
+                PeError(format!(
+                    "找不到 Qwen3-VL 4B 視覺投影檔（{VL_GROUNDING_MMPROJ_NAME}，請放進 {dir} 或在遮罩視窗點「一鍵安裝」）"
+                ))
+            })?;
+            return Ok((model, Some(mmproj)));
+        }
         if kind == "adult" || kind == "adult_vision" {
             // 通用版去審查模型：Qwen3.6-35B-A3B heretic 或 Qwen3.5-9B abliterated。
             // adult 只寫文字、不載 mmproj；adult_vision（導演台看角色圖）同一個模型加上它的 mmproj
@@ -1213,7 +1377,84 @@ impl Core {
         }
     }
 
-    /// (看圖檔, 能對話的通用模型)：LLM 資料夾裡的 gguf，扣掉挑段用的 embedding 和官方 PE（pe_*，已經不支援），照路徑排序
+    /// 尋找遮罩精準選區專用的 Qwen3-VL-4B 主模型與對應 mmproj（優先 Q8_0 主檔 + F16 mmproj）
+    pub fn vl_grounding_pair(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let cands = self.model_candidates();
+        let mut models: Vec<PathBuf> = cands
+            .iter()
+            .filter(|p| is_vl_grounding_model(&file_name(p)))
+            .cloned()
+            .collect();
+        models.sort_by_key(|p| {
+            let n = file_name(p).to_lowercase();
+            let rank = if n == VL_GROUNDING_MODEL_NAME.to_lowercase() {
+                0
+            } else if n.contains("q8_0") {
+                1
+            } else {
+                2
+            };
+            (rank, n)
+        });
+        let mut mmprojs: Vec<PathBuf> = cands
+            .iter()
+            .filter(|p| is_vl_grounding_mmproj(&file_name(p)))
+            .cloned()
+            .collect();
+        mmprojs.sort_by_key(|p| {
+            let n = file_name(p).to_lowercase();
+            let rank = if n == VL_GROUNDING_MMPROJ_NAME.to_lowercase() {
+                0
+            } else if n.contains("f16") || n.contains("bf16") {
+                1
+            } else {
+                2
+            };
+            (rank, n)
+        });
+        (models.into_iter().next(), mmprojs.into_iter().next())
+    }
+
+    /// 遮罩定位用 Qwen3-VL-4B 安裝狀態
+    pub fn vl_grounding_status(&self) -> Value {
+        let (model, mmproj) = self.vl_grounding_pair();
+        json!({
+            "installed": model.is_some() && mmproj.is_some(),
+            "has_model": model.is_some(),
+            "has_mmproj": mmproj.is_some(),
+            "model_name": model.as_ref().map(|p| file_name(p)),
+            "mmproj_name": mmproj.as_ref().map(|p| file_name(p)),
+            "expected_model": VL_GROUNDING_MODEL_NAME,
+            "expected_mmproj": VL_GROUNDING_MMPROJ_NAME,
+            "total_size": VL_GROUNDING_MODEL_SIZE + VL_GROUNDING_MMPROJ_SIZE,
+            "models_dir": self.models.display().to_string(),
+        })
+    }
+
+    /// 缺失的 Qwen3-VL-4B 下載清單（已存在的檔案自動跳過）
+    pub fn vl_grounding_missing_downloads(&self) -> Vec<MmprojGet> {
+        let (model, mmproj) = self.vl_grounding_pair();
+        let mut out = vec![];
+        if model.is_none() {
+            out.push((
+                self.models.join(VL_GROUNDING_MODEL_NAME),
+                VL_GROUNDING_MODEL_URL.to_string(),
+                VL_GROUNDING_MODEL_SIZE,
+                Some(VL_GROUNDING_MODEL_SHA.to_string()),
+            ));
+        }
+        if mmproj.is_none() {
+            out.push((
+                self.models.join(VL_GROUNDING_MMPROJ_NAME),
+                VL_GROUNDING_MMPROJ_URL.to_string(),
+                VL_GROUNDING_MMPROJ_SIZE,
+                Some(VL_GROUNDING_MMPROJ_SHA.to_string()),
+            ));
+        }
+        out
+    }
+
+    /// (看圖檔, 能對話的通用模型)：LLM 資料夾裡的 gguf，扣掉挑段用的 embedding、遮罩定位專用 Qwen3-VL-4B 和官方 PE（pe_*，已經不支援），照路徑排序
     fn general_files(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let (mmprojs, mut files): (Vec<PathBuf>, Vec<PathBuf>) = self
             .model_candidates()
@@ -1221,7 +1462,7 @@ impl Core {
             .partition(|p| file_name(p).to_lowercase().contains("mmproj"));
         files.retain(|p| {
             let n = file_name(p);
-            !is_embedding(&n) && !n.to_lowercase().starts_with("pe_")
+            !is_embedding(&n) && !is_vl_grounding_model(&n) && !n.to_lowercase().starts_with("pe_")
         });
         files.sort();
         (mmprojs, files)
@@ -2542,6 +2783,96 @@ impl Service {
         };
         core.set_general(self.opt("pe_general").as_str().unwrap_or("auto"));
         core.mmproj_download(brain).map_err(|e| e.0)
+    }
+
+    pub fn vl_grounding_status(&self) -> Value {
+        let Some(core) = &self.core else {
+            return json!({
+                "installed": false,
+                "has_model": false,
+                "has_mmproj": false,
+                "expected_model": VL_GROUNDING_MODEL_NAME,
+                "expected_mmproj": VL_GROUNDING_MMPROJ_NAME,
+                "total_size": VL_GROUNDING_MODEL_SIZE + VL_GROUNDING_MMPROJ_SIZE,
+                "error": self.error.clone().unwrap_or_else(|| "本機 LLM 環境尚未初始化".into())
+            });
+        };
+        core.vl_grounding_status()
+    }
+
+    pub fn vl_grounding_missing_downloads(&self) -> Result<Vec<MmprojGet>, String> {
+        let Some(core) = &self.core else {
+            return Err(self.error.clone().unwrap_or_else(|| "本機 LLM 環境尚未初始化".into()));
+        };
+        Ok(core.vl_grounding_missing_downloads())
+    }
+
+    /// 使用本機 Qwen3-VL-4B-Instruct (INT8) 對單張圖做自然語言部位定位，回傳原圖像素框＋正負引導點；
+    /// 完成或失敗皆自動釋放 llama-server 顯存，確保不與後續 SAM 3.1 或重繪底模搶 12GB 顯存
+    pub async fn vl_grounding_locate(
+        self: &Arc<Self>,
+        image_name: &str,
+        query: &str,
+        iw: u32,
+        ih: u32,
+    ) -> Result<VlGroundingOutput, String> {
+        let core = self
+            .core
+            .clone()
+            .ok_or_else(|| self.error.clone().unwrap_or_else(|| "本機 LLM 環境尚未初始化".into()))?;
+        let rid = format!("vlmask-{:x}", (now() * 1000.0) as u64);
+        let img_name = image_name.to_string();
+        let query = query.trim().to_string();
+
+        let res = {
+            let c = core.clone();
+            self.hub_chat(&core, &rid, "mask_vl", false, |em| async move {
+                let core = c;
+                let dir = self.input_dir.clone();
+                let imgs = run_blocking(move || Service::load_images(&dir, &[img_name])).await?;
+                let img_bytes = imgs.into_iter().next().ok_or_else(|| PeError("讀不到要定位的輸入圖".into()))?;
+                let model_name = file_name(&core.model_files("vl_grounding", None)?.0);
+
+                let system = concat!(
+                    "You are a precision visual grounding engine for anime and illustration inpainting masks. ",
+                    "Given an image and a user description (in Chinese or English), locate EVERY matching target region precisely. ",
+                    "Use normalized coordinates in [0, 1000] where (0,0) is top-left and (1000,1000) is bottom-right. ",
+                    "Output ONLY valid compact JSON with NO markdown and NO explanation:\n",
+                    "{\"sam_label\":\"concise English noun phrase for SAM\",\"targets\":[{\"bbox\":[x1,y1,x2,y2],\"pos_points\":[[x,y]],\"neg_points\":[[x,y]]}]}\n",
+                    "Rules:\n",
+                    "1. bbox [x1,y1,x2,y2] must tightly enclose each target region.\n",
+                    "2. Provide 2-4 pos_points well inside the target surface (avoid background or excluded items).\n",
+                    "3. Provide 1-4 neg_points on adjacent non-target objects that share similar color or touch the target (e.g., if locating black stockings, place neg_points on black skirt, black boots, or bare skin).\n",
+                    "4. Respect exclusions (e.g. '不要靴子', 'no skirt', 'only upper leg'). If nothing matches, return {\"sam_label\":\"\",\"targets\":[]}."
+                );
+                let user_text = format!("Target to segment: {query}\nReturn ONLY the JSON object.");
+                let content = Value::Array(vec![
+                    image_part(&img_bytes),
+                    json!({"type": "text", "text": user_text}),
+                ]);
+                let msgs = json!([
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": content}
+                ]);
+
+                let _g = self.acquire(&em).await?;
+                self.ensure(&core, "vl_grounding", self.ngl(), &em).await?;
+                core.set_busy(1);
+                let seed = (now() * 1000.0) as i64;
+                let b = tune_for(&model_name, payload(&msgs, 0.1, seed, false, Some(1024), true));
+                let out = self.chat(&core, &b, &em, false).await;
+                core.set_busy(0);
+                let (raw, _, _) = out?;
+                Ok(clean_reply(&raw))
+            })
+            .await
+        };
+
+        // 定位完立即自動卸載 llama-server 顯存，交棒給 ComfyUI 的 SAM 3.1 與後續生圖
+        let _ = self.release_for_generation().await;
+
+        let raw = res?;
+        parse_vl_grounding_response(&raw, iw, ih)
     }
 
     /// 儲存自訂版本；text 空白（或跟預設一樣）＝還原預設（刪掉自訂檔）
@@ -4667,5 +4998,25 @@ mod tests {
         assert!(missing_visible_text("A red dress.", "穿「紅色洋裝」的成年女性").is_empty());
         assert_eq!(missing_visible_text("Autumn books", "海報大標題「秋日書市」，下面「10月27日」"), vec!["秋日書市", "10月27日"]);
         assert_eq!(missing_visible_text("A sign", "The sign reads \"OPEN\""), vec!["OPEN"]);
+    }
+
+    #[test]
+    fn vl_grounding_matcher_and_json_parser() {
+        assert!(is_vl_grounding_model("Qwen3VL-4B-Instruct-Q8_0.gguf"));
+        assert!(is_vl_grounding_model("Qwen3-VL-4B-Instruct-Q8_0.gguf"));
+        assert!(!is_vl_grounding_model("mmproj-Qwen3VL-4B-Instruct-F16.gguf"));
+        assert!(!is_vl_grounding_model("Qwen3.5-9B-The-Defiant-Fable-IQ3_M.gguf"));
+        assert!(is_vl_grounding_mmproj("mmproj-Qwen3VL-4B-Instruct-F16.gguf"));
+        assert!(!is_vl_grounding_mmproj("Qwen3.5-9B-Defiant-Fable-mmproj-F16.gguf"));
+
+        let raw = "```json\n{\"sam_label\":\"black stockings\",\"targets\":[{\"bbox\":[100,400,600,900],\"pos_points\":[[350,650],[450,750]],\"neg_points\":[[700,600],[200,950]]}]}\n```";
+        let out = parse_vl_grounding_response(raw, 1254, 2000).unwrap();
+        assert_eq!(out.sam_label, "black stockings");
+        assert_eq!(out.targets.len(), 1);
+        assert_eq!(out.targets[0].bbox, (125, 800, 627, 1000));
+        assert_eq!(out.targets[0].pos_points, vec![(439, 1300), (564, 1500)]);
+        assert_eq!(out.targets[0].neg_points, vec![(878, 1200), (251, 1900)]);
+
+        assert!(parse_vl_grounding_response("{\"sam_label\":\"\",\"targets\":[]}", 1000, 1000).is_err());
     }
 }

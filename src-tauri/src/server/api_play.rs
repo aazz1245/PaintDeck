@@ -4,13 +4,17 @@
 //!   POST /api/play/save_grid X/Y 對照表在網頁拼好的格子圖存進圖庫（multipart：image＝PNG、meta＝JSON {prompt, xy}）
 //! 擴圖、差分、去背直接走 /api/generate（mode outpaint／diff／rembg，節點圖在 graphs.rs）。
 use super::api_director::random_seed;
-use super::{api_gen, bad, blocking, ok, ApiResult, Body, Shared};
+use super::{api_gen, api_models, bad, blocking, ok, ApiResult, Body, Shared};
 use crate::graphs;
 use crate::py::truthy;
 use axum::extract::{Multipart, State};
 use base64::Engine as _;
 use serde_json::{json, Value};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
+
+/// 追蹤透過 /api/mask/vl/download 發起的 Qwen3-VL-4B (INT8 + F16 mmproj) 下載任務 ID
+static VL_DL_IDS: LazyLock<Mutex<Vec<u64>>> = LazyLock::new(|| Mutex::new(vec![]));
 
 /// 偵測任務最多等多久（前面可能還排著別的圖）
 const DETECT_WAIT: Duration = Duration::from_secs(900);
@@ -361,8 +365,79 @@ pub async fn save_grid(State(app): State<Shared>, mut mp: Multipart) -> ApiResul
     ok(image)
 }
 
-/// POST /api/mask/auto {image: input 裡的檔名, prompt: "legs, stockings", threshold?: 0.35}
-/// 用原生 SAM 3.1 開放詞表分割，將命中的所有區域合併為單張黑白遮罩 PNG（data URL），供遮罩編輯器直接繪入畫布微調
+/// GET /api/mask/vl/status → 回報遮罩精準選區專用 Qwen3-VL-4B (INT8 + F16 mmproj) 的安裝與下載進度
+pub async fn vl_mask_status(State(app): State<Shared>) -> ApiResult {
+    let mut st = app.pe.vl_grounding_status();
+    let installed = st.get("installed").and_then(Value::as_bool).unwrap_or(false);
+    let ids = VL_DL_IDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut downloading = false;
+    let mut dl_done = 0u64;
+    let mut dl_total = 0u64;
+    let mut dl_err: Option<String> = None;
+
+    if installed {
+        if !ids.is_empty() {
+            VL_DL_IDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    } else if !ids.is_empty() {
+        let (done, total, over, fails) = api_models::progress_of(&ids);
+        dl_done = done;
+        dl_total = total;
+        if !over {
+            downloading = true;
+        } else {
+            if !fails.is_empty() {
+                dl_err = Some(fails.join("；"));
+            }
+            VL_DL_IDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    let pct = if dl_total > 0 {
+        ((dl_done as f64 / dl_total as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+    if let Some(o) = st.as_object_mut() {
+        o.insert("downloading".into(), json!(downloading));
+        o.insert("done".into(), json!(dl_done));
+        o.insert("total".into(), json!(dl_total));
+        o.insert("pct".into(), json!(pct));
+        if let Some(e) = dl_err {
+            o.insert("download_error".into(), json!(e));
+        }
+    }
+    ok(st)
+}
+
+/// POST /api/mask/vl/download → 一鍵下載 Qwen3-VL-4B-Instruct (Q8_0) 與 mmproj (F16) 至 ComfyUI\models\LLM\
+pub async fn vl_mask_download(State(app): State<Shared>) -> ApiResult {
+    let missing = app.pe.vl_grounding_missing_downloads().map_err(bad)?;
+    if missing.is_empty() {
+        VL_DL_IDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        return ok(json!({"ok": true, "have": true, "ids": []}));
+    }
+    let mut ids = vec![];
+    let mut total = 0u64;
+    let mut names = vec![];
+    for (dest, url, size, sha) in missing {
+        let name = dest
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let id = api_models::download_to(url, dest, size, sha);
+        ids.push(id);
+        total += size;
+        names.push(name);
+    }
+    *VL_DL_IDS.lock().unwrap_or_else(|e| e.into_inner()) = ids.clone();
+    ok(json!({"ok": true, "have": false, "ids": ids, "names": names, "total": total}))
+}
+
+/// POST /api/mask/auto {image: input 裡的檔名, prompt: "legs, stockings" 或中文描述, threshold?: 0.35, mode?: "sam"|"vl"}
+/// 支援兩檔選區：
+/// - mode="sam"（預設）：原生 SAM 3.1 開放詞表快速分割；
+/// - mode="vl"：先以本機 Qwen3-VL-4B (INT8) 輸出精準框與正負引導點並自動釋放顯存，再以局部裁切送交原生 SAM 3.1 精摳邊緣。
 pub async fn auto_mask(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     if !app.comfy.live().online {
         return Err(bad("ComfyUI 沒有連線，無法執行自動選區"));
@@ -371,7 +446,121 @@ pub async fn auto_mask(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     if init.is_empty() || init.contains(['/', '\\']) || init.contains("..") {
         return Err(bad("缺少輸入圖，請先放一張圖"));
     }
+    let mode = b.get("mode").and_then(Value::as_str).unwrap_or("sam").trim().to_lowercase();
     let raw_prompt = b.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if raw_prompt.is_empty() {
+        return Err(bad(if mode == "vl" {
+            "請輸入要精準選取的中／英文部位描述（例如：只選兩條腿上的黑絲，不要裙子和靴子）"
+        } else {
+            "請輸入要自動選取的英文部位詞（例如 legs、stockings）"
+        }));
+    }
+    let src = app.paths.input.join(&init);
+    let (iw, ih) = blocking(move || image::image_dimensions(&src))
+        .await
+        .map_err(|_| bad("找不到輸入圖（input 暫存檔可能已被清掉），請重新選圖"))?;
+    let sam = app.comfy.options("CheckpointLoaderSimple", "ckpt_name").await.unwrap_or_default();
+    have(&sam, graphs::SAM3_CKPT).map_err(bad)?;
+    let th = b.get("threshold").and_then(Value::as_f64).unwrap_or(0.35).clamp(0.05, 0.95);
+
+    if mode == "vl" {
+        // 階段 1：Qwen3-VL-4B (INT8) 視覺定位（完成後自動釋放 llama-server 顯存）
+        let grounded = app
+            .pe
+            .vl_grounding_locate(&init, &raw_prompt, iw, ih)
+            .await
+            .map_err(bad)?;
+        let label_opt = (!grounded.sam_label.is_empty()).then_some(grounded.sam_label.as_str());
+        let boxes_json: Vec<Value> = grounded
+            .targets
+            .iter()
+            .map(|t| json!([t.bbox.0, t.bbox.1, t.bbox.2, t.bbox.3]))
+            .collect();
+
+        // 階段 2：先以 局部裁切 + BBox + 正負引導點 跑 SAM 3.1 精摳
+        let (sam_nodes, crops) = graphs::sam3_grounded_detect_graph(
+            &init,
+            &grounded.targets,
+            iw,
+            ih,
+            th,
+            true,
+            None,
+        );
+        let pid = app.comfy.submit(&Value::Object(sam_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+        let h = wait_history(&app, &pid, "SAM 3.1 精摳").await.map_err(bad)?;
+        let pngs = collect_preview_pngs(&app, &h).await?;
+
+        let merge_crops = move |pngs: Vec<Vec<u8>>, crops: Vec<(u32, u32, u32, u32)>| -> Result<(Vec<u8>, usize, u64), String> {
+            let mut merged = image::GrayImage::new(iw, ih);
+            let mut found = 0usize;
+            let total = (iw as u64).saturating_mul(ih as u64).max(1);
+            for (k, bytes) in pngs.iter().enumerate() {
+                let Some(&crop) = crops.get(k) else { break };
+                let local = decode_mask_luma(bytes, crop.2, crop.3)?;
+                let full = graphs::paste_crop_mask(&local, crop, iw, ih);
+                let Some(bb) = graphs::bbox_of(&full) else { continue };
+                let area = (bb.2 - bb.0) as u64 * (bb.3 - bb.1) as u64;
+                if area * 2000 < total {
+                    continue;
+                }
+                found += 1;
+                for (dst, src) in merged.pixels_mut().zip(full.pixels()) {
+                    if src.0[0] > dst.0[0] {
+                        dst.0[0] = src.0[0];
+                    }
+                }
+            }
+            let lit = merged.pixels().filter(|p| p.0[0] >= 128).count() as u64;
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageLuma8(merged)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .map_err(|e| format!("編碼遮罩失敗：{e}"))?;
+            Ok((out.into_inner(), found, lit))
+        };
+
+        let mut merged_res = blocking(move || merge_crops(pngs, crops)).await.map_err(bad)?;
+
+        // 兜底重試：若正負點過嚴導致空遮罩，降門檻並改以純 BBox + sam_label 再精摳一次
+        if merged_res.1 == 0 || merged_res.2 == 0 {
+            let fallback_th = (th * 0.7).max(0.15);
+            let (fb_nodes, fb_crops) = graphs::sam3_grounded_detect_graph(
+                &init,
+                &grounded.targets,
+                iw,
+                ih,
+                fallback_th,
+                false,
+                label_opt,
+            );
+            let fb_pid = app.comfy.submit(&Value::Object(fb_nodes), &json!({})).await.map_err(|e| bad(e.0))?;
+            let fb_h = wait_history(&app, &fb_pid, "SAM 3.1 兜底精摳").await.map_err(bad)?;
+            let fb_pngs = collect_preview_pngs(&app, &fb_h).await?;
+            merged_res = blocking(move || merge_crops(fb_pngs, fb_crops)).await.map_err(bad)?;
+        }
+
+        let (png_bytes, found, lit) = merged_res;
+        if found == 0 || lit == 0 {
+            return Err(bad(format!(
+                "Qwen3-VL 已定位到 {} 處，但 SAM 3.1 無法摳出有效輪廓（門檻 {th:.2}），可試著調低門檻或微調描述",
+                grounded.targets.len()
+            )));
+        }
+        let total = (iw as u64).saturating_mul(ih as u64).max(1);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        let coverage = (lit as f64 / total as f64 * 1000.0).round() / 10.0;
+        return ok(json!({
+            "data_url": format!("data:image/png;base64,{b64}"),
+            "found": found,
+            "coverage": coverage,
+            "width": iw,
+            "height": ih,
+            "mode": "vl",
+            "sam_label": grounded.sam_label,
+            "boxes": boxes_json
+        }));
+    }
+
     let mut words: Vec<String> = vec![];
     for part in raw_prompt.split([',', '，', '+', ';', '；', '\n']) {
         let w = part.trim();
@@ -385,13 +574,6 @@ pub async fn auto_mask(State(app): State<Shared>, Body(b): Body) -> ApiResult {
     if words.is_empty() {
         return Err(bad("請輸入要自動選取的英文部位詞（例如 legs、stockings）"));
     }
-    let src = app.paths.input.join(&init);
-    let (iw, ih) = blocking(move || image::image_dimensions(&src))
-        .await
-        .map_err(|_| bad("找不到輸入圖（input 暫存檔可能已被清掉），請重新選圖"))?;
-    let sam = app.comfy.options("CheckpointLoaderSimple", "ckpt_name").await.unwrap_or_default();
-    have(&sam, graphs::SAM3_CKPT).map_err(bad)?;
-    let th = b.get("threshold").and_then(Value::as_f64).unwrap_or(0.35).clamp(0.05, 0.95);
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     let nodes = graphs::detect_graph(&init, &refs, th);
     let pid = app.comfy.submit(&Value::Object(nodes), &json!({})).await.map_err(|e| bad(e.0))?;
@@ -436,6 +618,7 @@ pub async fn auto_mask(State(app): State<Shared>, Body(b): Body) -> ApiResult {
         "found": found,
         "coverage": coverage,
         "width": iw,
-        "height": ih
+        "height": ih,
+        "mode": "sam"
     }))
 }

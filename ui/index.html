@@ -383,7 +383,7 @@
         <div id="ipAreaRow"><span class="sub">範圍</span><select id="ipArea"><option value="full">整張圖</option><option value="masked">只重繪遮罩區（適合修臉、修手）</option></select></div>
         <div><span class="fader-row"><span class="name">遮罩擴張</span><output id="ipGrowOut" class="vfd"></output></span><input type="range" id="ipGrow" min="0" max="64" step="2" aria-label="遮罩擴張"></div>
         <div id="ipBlurRow"><span class="fader-row"><span class="name">邊緣柔化</span><output id="ipBlurOut" class="vfd"></output></span><input type="range" id="ipBlur" min="0" max="48" step="2" aria-label="邊緣柔化"></div>
-        <div id="ipAnyBoundaryRow" hidden><span class="fader-row"><span class="name">邊界融合寬度</span><output id="ipAnyBoundaryOut" class="vfd">32</output></span><input type="range" id="ipAnyBoundary" min="0" max="128" step="4" value="32" aria-label="邊界融合寬度"></div>
+        <div id="ipAnyBoundaryRow" hidden><span class="fader-row"><span class="name">邊界融合寬度</span><output id="ipAnyBoundaryOut" class="vfd">0</output></span><input type="range" id="ipAnyBoundary" min="0" max="128" step="4" value="0" aria-label="邊界融合寬度"></div>
         <div id="ipPadRow" class="span2"><span class="fader-row"><span class="name">周圍參考範圍</span><output id="ipPadOut" class="vfd"></output></span><input type="range" id="ipPad" min="16" max="256" step="16" aria-label="周圍參考範圍"></div>
         <div id="ipModeHint" class="muted sm span2" hidden></div>
       </div>
@@ -2124,32 +2124,45 @@
   <div class="mask-ui">
     <div class="mask-bar">
       <b>畫出要重繪的區域</b>
-      <div class="piano row" id="maskTool"><button data-t="brush" class="on" type="button">筆刷</button><button data-t="erase" type="button">橡皮擦</button></div>
-      <span class="sub inline">大小</span><input type="range" id="maskSize" min="4" max="300" value="60" aria-label="筆刷大小">
-      <button class="akey sm" id="maskUndo" type="button">復原</button>
+      <div class="piano row" id="maskTool"><button data-t="brush" class="on" type="button" title="筆刷（快捷鍵 B）">筆刷</button><button data-t="erase" type="button" title="橡皮擦（快捷鍵 E）">橡皮擦</button><button data-t="pan" type="button" title="抓手平移（快捷鍵 H，或按住空白鍵／中鍵／右鍵拖曳）">抓手</button></div>
+      <span class="sub inline">筆刷</span><input type="range" id="maskSize" min="4" max="300" value="60" aria-label="筆刷大小" title="Shift+滾輪 或 [ / ] 調整筆刷大小">
+      <div class="row mask-zoom-grp" role="group" aria-label="畫布縮放">
+        <button class="akey sm" id="maskZoomOut" type="button" title="縮小畫布（-）">－</button>
+        <button class="akey sm" id="maskZoomReset" type="button" title="點此或按 0 一鍵復位適合視窗">100%</button>
+        <button class="akey sm" id="maskZoomIn" type="button" title="放大畫布（+）">＋</button>
+      </div>
+      <button class="akey sm" id="maskUndo" type="button" title="復原（Ctrl+Z）">復原</button>
       <button class="akey sm" id="maskInvert" type="button">反轉</button>
       <button class="akey sm" id="maskClear" type="button">清空</button>
+      <span class="muted sm mask-hint">滾輪縮放 · Shift+滾輪筆刷 · 空白鍵／右鍵拖移</span>
       <span class="grow"></span>
       <button class="akey" data-close type="button">取消</button>
       <button class="akey go" id="maskDone" type="button">完成</button>
     </div>
     <div class="mask-auto-bar" id="maskAutoBar">
-      <span class="sub inline">AI 自動選區（SAM 3.1）</span>
-      <div class="chips" id="maskAutoPresets">
-        <button class="chip" type="button" data-p="legs">腿部</button>
-        <button class="chip" type="button" data-p="stockings, pantyhose, socks">絲襪／襪子</button>
-        <button class="chip" type="button" data-p="legs, feet">腿＋腳</button>
-        <button class="chip" type="button" data-p="skirt, shorts, pants">裙子／下裝</button>
-        <button class="chip" type="button" data-p="shirt, top, dress">上衣／洋裝</button>
-        <button class="chip" type="button" data-p="hair">頭髮</button>
+      <div class="piano row" id="maskAutoMode" role="group" aria-label="AI 自動選區引擎">
+        <button data-m="sam" class="on" type="button" title="原生 SAM 3.1 開放詞表快速選區（直接輸入英文部位詞）">SAM 3.1 快速</button>
+        <button data-m="vl" type="button" title="本機 Qwen3-VL 4B（INT8 + F16 視覺）理解中／英文長句定位＋正負排除點，自動釋放顯存後交給 SAM 3.1 局部精摳">Qwen3-VL 4B 精準</button>
       </div>
-      <input type="text" id="maskAutoPrompt" class="sm" placeholder="英文部位詞（如 legs, stockings）" aria-label="AI 自動選區英文部位詞">
+      <span id="maskVlInstallWrap" class="row" hidden>
+        <button class="akey sm" id="maskVlInstall" type="button">一鍵安裝 4B INT8 (~5.1 GB)</button>
+        <span class="muted sm" id="maskVlBadge"></span>
+      </span>
+      <div class="chips" id="maskAutoPresets">
+        <button class="chip" type="button" data-p="legs" data-vl="兩條腿部（含大腿與小腿），排除裙擺與鞋子">腿部</button>
+        <button class="chip" type="button" data-p="stockings, pantyhose, socks" data-vl="兩條腿上的絲襪與襪子，排除裙擺和鞋子">絲襪／襪子</button>
+        <button class="chip" type="button" data-p="legs, feet" data-vl="雙腿與雙腳，排除上衣與裙擺">腿＋腳</button>
+        <button class="chip" type="button" data-p="skirt, shorts, pants" data-vl="下裝（裙子、短褲或長褲），排除上衣與絲襪">裙子／下裝</button>
+        <button class="chip" type="button" data-p="shirt, top, dress" data-vl="上衣或洋裝主體，排除頭髮、手臂與背景">上衣／洋裝</button>
+        <button class="chip" type="button" data-p="hair" data-vl="角色全部頭髮（含劉海與長髮），排除臉部與背景">頭髮</button>
+      </div>
+      <input type="text" id="maskAutoPrompt" class="sm" placeholder="英文部位詞（如 legs, stockings）" aria-label="AI 自動選區描述詞">
       <span class="sub inline">門檻</span><input type="number" id="maskAutoTh" class="sm" min="0.1" max="0.85" step="0.05" value="0.35" aria-label="偵測門檻">
       <label class="check inline" title="勾選後會在現有遮罩上追加新區域，不勾選則取代現有遮罩"><input type="checkbox" id="maskAutoAdd"> 疊加</label>
       <button class="akey sm go" id="maskAutoGo" type="button">自動生成遮罩</button>
       <span class="muted sm" id="maskAutoStatus" role="status" aria-live="polite"></span>
     </div>
-    <div class="mask-stage" id="maskStage"><canvas id="maskBase"></canvas><canvas id="maskDraw"></canvas><div class="cursor" id="maskCursor"></div></div>
+    <div class="mask-stage" id="maskStage"><canvas id="maskBase"></canvas><canvas id="maskDraw"></canvas><canvas id="maskGuide"></canvas><div class="cursor" id="maskCursor"></div></div>
   </div>
 </div>
 

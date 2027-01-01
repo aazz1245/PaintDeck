@@ -140,6 +140,23 @@ const INPAINT_DEDICATED = {
   },
 };
 const normalizeIpMethod = (v) => (v === "latent" ? "latent" : "dedicated");
+const INPAINT_DEFAULTS = {
+  dedicated: { ipGrow: 8, ipAnyBoundary: 0 },
+  latent: { ipGrow: 4, ipBlur: 10, ipPad: 128 },
+};
+function applyInpaintMethodDefaults(method) {
+  const m = normalizeIpMethod(method);
+  const cfg = INPAINT_DEFAULTS[m];
+  const setPair = (id, outId, val) => {
+    if (val == null) return;
+    if (F(id)) F(id).value = String(val);
+    if (F(outId)) F(outId).textContent = String(val);
+  };
+  setPair("ipGrow", "ipGrowOut", cfg.ipGrow);
+  setPair("ipBlur", "ipBlurOut", cfg.ipBlur);
+  setPair("ipPad", "ipPadOut", cfg.ipPad);
+  setPair("ipAnyBoundary", "ipAnyBoundaryOut", cfg.ipAnyBoundary);
+}
 // Noct Q 作者附的負面提示詞（只有 CFG > 1 才有作用）
 const QWEN_NEG = "artifacts, gpt-image, washed-out colors, low quality, low resolution, AI slop, deviantart, sloppy lines, rough sketch, blurry, indistinct, missing fingers, badly drawn hands, wrong number of fingers";
 // Noct Q Anime 作者附的負面詞：多了 photograph、photorealistic，免得畫成照片
@@ -421,6 +438,7 @@ export function init() {
     F("ipMethod").value = v;
     F("denoise").value = v === "dedicated" ? 1 : 0.75;
     F("denoiseOut").textContent = F("denoise").value;
+    applyInpaintMethodDefaults(v);
     syncInpaintUI();
     save();
   };
@@ -1393,13 +1411,13 @@ export function initModeDefaults(mode) {
     applyKrea2DefaultLoras();
   } else if (mode === "inpaint") {
     const spec = INPAINT_DEDICATED[fam()];
-    if (F("ipMethod")) F("ipMethod").value = spec ? "dedicated" : "latent";
+    const ipM = spec ? "dedicated" : "latent";
+    if (F("ipMethod")) F("ipMethod").value = ipM;
     if (fam() === "qwen21") F("denoise").value = 0.9;
     else if (spec) F("denoise").value = 1;
     else F("denoise").value = 0.75;
     if (F("denoiseOut")) F("denoiseOut").textContent = F("denoise").value;
-    if (F("ipAnyBoundary")) F("ipAnyBoundary").value = "32";
-    if (F("ipAnyBoundaryOut")) F("ipAnyBoundaryOut").textContent = "32";
+    applyInpaintMethodDefaults(ipM);
   } else if (mode === "img2img") {
     if (F("autoSize")) F("autoSize").checked = false;
     if (F("width")) F("width").value = "";
@@ -2352,7 +2370,7 @@ export function collectParams() {
       grow: +F("ipGrow").value,
       blur: +F("ipBlur").value,
       padding: +F("ipPad").value,
-      boundary_redraw_px: +(F("ipAnyBoundary")?.value ?? 32),
+      boundary_redraw_px: +(F("ipAnyBoundary")?.value ?? 0),
     };
   }
   if (S.mode === "outpaint") {
@@ -2530,7 +2548,7 @@ function restore() {
     mossTardArtists: "", mossTardMix: "concat", mossTardStr: 1.0,
     negative: MODEL_PROMPTS.anima.negative,
     width: 1024, height: 1536, autoSize: true, denoise: 0.6,
-    ipMethod: "dedicated", ipArea: "full", ipGrow: 8, ipBlur: 12, ipAnyBoundary: 32, ipPad: 64, upScale: "2", upSamHandOn: false, upSamHandDenoise: 0.4, upDenoise: 0.3,
+    ipMethod: "dedicated", ipArea: "full", ipGrow: 8, ipBlur: 10, ipAnyBoundary: 0, ipPad: 128, upScale: "2", upSamHandOn: false, upSamHandDenoise: 0.4, upDenoise: 0.3,
     hiresScale: 1.5, hiresDenoise: 0.4, ctrlType: "any", ctrlPre: "canny", ctrlStr: 1, ctrlEnd: 1, ctrlInvert: true, ctrlMossDepth: true, ctrlMossColor: true, mossTe: "9b",
     stripTarget: "female", stripKeep: "all", stripRefine: true, stripDenoise: 0.35, stripMerge: true, stripExtra: "", stripTags: "", sheetReq: "",
     opTop: 0, opBottom: 0, opLeft: 0, opRight: 0, opFeather: 40, autoDetail: false, detailDenoise: 0.4,
@@ -2566,6 +2584,22 @@ function restore() {
       saved.autoSize = false;
       saved.width = "";
       saved.height = "";
+    }
+  }
+  // 一次性溫和遷移：更新局部重繪兩檔預設參數（專用重繪 8 / 0，一般重繪 4 / 10 / 128）
+  if (!store.get("inpaintDefaultsV2Migrated", false)) {
+    store.set("inpaintDefaultsV2Migrated", true);
+    const patchIp = (obj) => {
+      if (!obj) return obj;
+      const m = normalizeIpMethod(obj.ipMethod);
+      return { ...obj, ipBlur: 10, ipPad: 128, ipAnyBoundary: 0, ipGrow: INPAINT_DEFAULTS[m].ipGrow };
+    };
+    if (mf.inpaint) {
+      mf.inpaint = patchIp(mf.inpaint);
+      store.set("modeForms", mf);
+    }
+    if (saved.mode === "inpaint") {
+      Object.assign(saved, patchIp(saved));
     }
   }
   const modeData = mf[activeMode] || saved;
