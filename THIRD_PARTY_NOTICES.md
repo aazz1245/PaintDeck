@@ -7,6 +7,7 @@
 | 位置 | 內容 | 授權 |
 |---|---|---|
 | `resources/extras/comfy_moss/` | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) 官方 commit `e087d8f`（MOSS-Image 支援）的 9 個檔，給 ComfyUI 0.38.0 補用（`lora.py` 拿掉了 0.38 沒有的一段，見資料夾裡的 `說明.txt`）。安裝精靈只會把它們放進使用者的 ComfyUI 資料夾 | GPL-3.0（Comfy Org） |
+| `resources/extras/anima_moss_nodes/_snapref/` | [ComfyUI-MOSS-MultiImage-Reference](https://github.com/ZUQAQ/ComfyUI-MOSS-MultiImage-Reference)（v2.0.0）的 SnapRef 推論核心（`core/` 模組），供內建精簡節點 `AnimaMossSnapRef` 執行 MOSS 單圖／多圖角色參考 | Apache-2.0，全文見 `resources/extras/anima_moss_nodes/_snapref/LICENSE` |
 | `resources/extras/h3_infinite.tar.gz` | [Herrgotts H3 Infinite Continuation Suite](https://github.com/HerrgottMargott/Herrgotts-H3-Infinite-Continuation-Suite) commit `4b1edd6`（v1.4）的執行檔案（完整 Python 原始碼＋LICENSE，見同資料夾的 `h3_infinite.txt`）。H3 長片第一次開拍時用 ssh 裝到雲端 ComfyUI | GPL-3.0（HerrgottMargott） |
 | `resources/extras/fablecut/` | [FableCut](https://www.npmjs.com/package/fablecut) 瀏覽器剪輯台，加上中文化與配色（`anima-i18n.js`、`anima-style.css`） | MIT（Copyright (c) 2026 ronak-create），全文見該資料夾的 `LICENSE` |
 | `resources/extras/fablecut/library/fonts/` | FableCut 附的 Google Fonts 字型 | SIL Open Font License 1.1，清單見該資料夾的 `LICENSES.md` |

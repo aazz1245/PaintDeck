@@ -176,11 +176,38 @@ const MODEL_PROMPTS = {
 };
 
 export const S = {
-  mode: "txt2img", init: null, mask: null, ctrl: null,
+  mode: "txt2img", refEngine: "edit_lora", init: null, mask: null, ctrl: null,
   loras: [], openNotes: new Set(), results: [], current: null, lastSeed: null, pending: new Map(), running: null, previewUrl: null,
   locked: [],  // 鎖定角色標籤（lockedchips.js）：送出時接在提示詞最前面
   controlModels: {}, controlPreModels: {},
 };
+
+function refEngine() {
+  return S.refEngine === "snapref" ? "snapref" : "edit_lora";
+}
+
+function setRefEngine(eng) {
+  S.refEngine = eng === "snapref" ? "snapref" : "edit_lora";
+  const tabs = F("refEngineTabs");
+  if (tabs && typeof tabs.querySelectorAll === "function") {
+    tabs.querySelectorAll("button[data-ref-engine]").forEach((b) => {
+      const on = b.dataset.refEngine === S.refEngine;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+}
+
+function allowedModelFamilies() {
+  if (S.mode === "multiref") {
+    return refEngine() === "snapref" ? ["moss"] : ["moss", "krea2"];
+  }
+  return BUILTIN_FAMS;
+}
+
+function refreshModelSelect(silent = true) {
+  if (app.state?.models) fillModels(app.state.models, { silent });
+}
 
 const CTRL_MODEL_DEF = {
   any: "anima-lllite-any-test-like-v2.safetensors",
@@ -444,6 +471,12 @@ export function init() {
   F("mossEdit").onchange = (e) => setMossEdit(e.target.checked);
   if (F("refMossFormat")) F("refMossFormat").onchange = () => { modelHint(); save(); };
   if (F("refMossMount")) F("refMossMount").onclick = () => mountMossEditLora();
+  if (F("refEngineTabs") && typeof F("refEngineTabs").querySelectorAll === "function") {
+    F("refEngineTabs").querySelectorAll("button[data-ref-engine]").forEach((b) => {
+      b.onclick = () => { setRefEngine(b.dataset.refEngine); refreshModelSelect(true); modelHint(); syncSize(); save(); };
+    });
+    setRefEngine(refEngine());
+  }
   F("ipMethod").onchange = () => {
     const v = normalizeIpMethod(F("ipMethod").value);
     F("ipMethod").value = v;
@@ -530,12 +563,6 @@ export function init() {
       F("width").value = w; F("height").value = h; syncSize(); save();
     },
   });
-  F("refSwitchModel").onclick = () => {
-    const ms = Object.entries(app.state?.models?.unet_family || {}).filter(([n, f]) => f === "qwen21" && /turbo/i.test(n)).map(([n]) => n);
-    const m = ms.find((n) => OFFICIAL_TURBO.test(n)) || ms[0];  // 先用官方 Turbo（2026-10 起只留這顆），沒有才用其他 Turbo
-    if (!m) return toast("找不到 Qwen 2.1 Turbo 模型", "err");
-    F("model").value = m; modelDefaults(); familySwitch(); save();
-  };
 
   // 控制圖
   const setCtrlFile = async (f) => { try { S.ctrl = await uploadFile(f); showCtrl(); save(); } catch (e) { toast(e.message, "err"); } };
@@ -656,26 +683,41 @@ export function onState(st) {
 }
 
 // 模型選單依家族分組；認不出家族的模型（例如別的架構）不列出，免得選了跑不動
-function fillModels(m) {
-  const sel = F("model"), had = sel.value, want = had || store.get("form", {}).model || "anima-turbo-v1.1.safetensors";
+function fillModels(m, opts = {}) {
+  const sel = F("model"), had = sel.value;
+  const savedModel = (S.mode ? getModeForms()[S.mode]?.model : null) || store.get("form", {}).model || "anima-turbo-v1.1.safetensors";
+  const want = had || pendingSel.model || savedModel;
   const fams = m.unet_family || {};
+  const allowed = allowedModelFamilies();
   sel.innerHTML = "";
-  // 只列內建畫得出來的家族（families.rs 也認得 SDXL、Flux…，但 graphs.rs 畫不了，選了一定失敗）
-  for (const [key, label] of Object.entries(m.family_names || { anima: "Anima" }).filter(([k]) => BUILTIN_FAMS.includes(k))) {
+  // 只列目前模式允許且內建畫得出來的家族（multiref 依編輯 LoRA / SnapRef 進一步過濾）
+  for (const [key, label] of Object.entries(m.family_names || { anima: "Anima" }).filter(([k]) => allowed.includes(k))) {
     const items = (m.unets || []).filter((x) => fams[x] === key);
     if (!items.length) continue;
     const og = el("optgroup", { label });
     for (const x of items) og.append(el("option", { value: x }, x.replace(/\.safetensors$/, "")));
     sel.append(og);
   }
-  const flows = m.image_workflows || [];
+  const flows = (m.image_workflows || []).filter((w) => {
+    if (S.mode !== "multiref") return true;
+    const modesOk = !Array.isArray(w.modes) || w.modes.includes("multiref");
+    const famOk = !w.family || allowed.includes(w.family);
+    return modesOk && famOk;
+  });
   if (flows.length) sel.append(el("optgroup", { label: "⚙ 生圖工作流" }, ...flows.map((w) => el("option", { value: w.id, title: (w.modes || []).map((m) => modeName[m] || m).join("、") }, "⚙ " + w.name))));
-  if ([...sel.options].some((o) => o.value === want)) sel.value = want;
-  else if (had && sel.options.length) {
-    // 畫面上選的模型從清單消失了（檔案移走、改名、外部資料夾拿掉）：選單會自己跳到第一個，
-    // 但程式改 value 不會觸發 onchange，步數／CFG／負面詞還是上一顆的。照換模型的流程走一次，並講一聲
-    modelDefaults(); familySwitch(); save();
-    toast(`原本選的模型「${had.replace(/\.safetensors$/, "")}」不在清單裡了，改用「${sel.selectedOptions[0]?.textContent || sel.value}」，步數和 CFG 換成它的預設`, "err");
+  if ([...sel.options].some((o) => o.value === want)) {
+    sel.value = want;
+    delete pendingSel.model;
+  } else if (sel.options.length) {
+    sel.value = sel.options[0].value;
+    delete pendingSel.model;
+    if (had && sel.value !== had) {
+      modelDefaults(); familySwitch();
+      if (!opts.silent) {
+        save();
+        toast(`原本選的模型「${had.replace(/\.safetensors$/, "")}」不在清單裡了，改用「${sel.selectedOptions[0]?.textContent || sel.value}」，步數和 CFG 換成它的預設`, "err");
+      }
+    }
   }
   // ComfyUI 連上了、卻一個認得的模型都沒有（多半是安裝精靈跳過了下載）：給一個回到下載畫面的入口
   F("noModels").hidden = !(app.state?.online && Array.isArray(m.unets)) || sel.options.length > 0;
@@ -1354,19 +1396,31 @@ function familyUI() {
   fillControlModels();
   F("hiresBox").hidden = true;
   syncInpaintUI();
-  const canRef = q || fam() === "moss" || fam() === "krea2";
-  F("refFamilyWarn").hidden = canRef || fam() === "custom" || S.mode !== "multiref";
+  const eng = refEngine();
+  const isSnap = eng === "snapref";
+  const canRef = isSnap ? fam() === "moss" : (fam() === "moss" || fam() === "krea2");
+  if (F("refFamilyWarn")) {
+    F("refFamilyWarn").hidden = canRef || fam() === "custom" || S.mode !== "multiref";
+    F("refFamilyWarn").textContent = isSnap ? "SnapRef 僅支援 MOSS" : "編輯 LoRA 僅支援 MOSS / Krea 2";
+  }
   if (F("refMossRow")) {
-    const showMossRef = fam() === "moss" && S.mode === "multiref";
+    const showMossRef = fam() === "moss" && S.mode === "multiref" && !isSnap;
     F("refMossRow").hidden = !showMossRef;
     if (showMossRef && F("refMossMount")) {
       const mounted = hasMossEditLora();
       F("refMossMount").hidden = mounted;
-      F("refMossMount").textContent = mossEditLoraInList() ? "自動掛載編輯 LoRA" : "下載 chinoll 編輯 LoRA";
+      F("refMossMount").textContent = mossEditLoraInList() ? "自動掛載編輯 LoRA" : "下載編輯 LoRA";
     }
   }
   if (F("refKrea2Row")) {
-    F("refKrea2Row").hidden = !(fam() === "krea2" && S.mode === "multiref");
+    F("refKrea2Row").hidden = !(fam() === "krea2" && S.mode === "multiref" && !isSnap);
+  }
+  if (F("refSnapRow")) {
+    F("refSnapRow").hidden = !(fam() === "moss" && S.mode === "multiref" && isSnap);
+  }
+  if (S.mode === "multiref") {
+    refs.setOptions?.({ showTags: !isSnap && fam() === "moss", max: isSnap ? 4 : fam() === "krea2" ? 2 : 10 });
+    if (F("autoSizeRow")) F("autoSizeRow").hidden = isSnap;
   }
   // 工作流組：寬高只有文生圖照生成頁；遮罩擴張／柔化、放大模型這些都在工作流裡（「工作流參數」改），生成頁這幾塊沒作用就藏起來
   const cw = fam() === "custom";
@@ -1588,18 +1642,23 @@ export function setMode(mode) {
   S.mode = mode;
   $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
   if (!TOOL_MODES.has(mode)) {
+    const savedMf = getModeForms()[mode];
+    if (mode === "multiref" && savedMf?.refEngine) setRefEngine(savedMf.refEngine);
+    refreshModelSelect(true);
     loadModeForm(mode);
+    refreshModelSelect(true);
   }
   const isTagger = mode === "tagger";
   const isRembg = mode === "rembg";
   const needInit = mode !== "txt2img" && mode !== "multiref" && mode !== "booru" && mode !== "krea2_hybrid";
+  if (F("refEngineBox")) F("refEngineBox").hidden = mode !== "multiref";
   if (F("modelBox")) F("modelBox").hidden = mode === "krea2_hybrid" || isTagger || isRembg;
   if (F("krea2HybridBox")) F("krea2HybridBox").hidden = mode !== "krea2_hybrid";
   F("refBox").hidden = mode !== "multiref";
   F("initBox").hidden = !needInit;
   F("maskEdit").hidden = mode !== "inpaint";
   F("sizeBox").hidden = mode === "inpaint" || mode === "upscale" || mode === "strip" || mode === "sheet" || mode === "outpaint" || isTagger || isRembg;
-  F("autoSizeRow").hidden = !(mode === "img2img" || mode === "multiref");
+  F("autoSizeRow").hidden = !(mode === "img2img" || (mode === "multiref" && refEngine() === "edit_lora"));
   F("autoSizeRow").lastChild.textContent = " " + (SIZE_AUTO_TEXT[mode] || SIZE_AUTO_TEXT.img2img);
   F("denoiseBox").hidden = !(mode === "img2img" || mode === "inpaint");
   F("denoiseHint").textContent = MODE_HINT[mode] || "";
@@ -1674,7 +1733,7 @@ function opPreview() {
 
 function syncSize(opts = {}) {
   const isI2i = S.mode === "img2img";
-  const auto = (isI2i || S.mode === "multiref") && F("autoSize").checked;
+  const auto = (isI2i || (S.mode === "multiref" && refEngine() === "edit_lora")) && F("autoSize").checked;
   F("sizeInputs").hidden = auto;
   F("sizeChips").hidden = auto;
   if (F("sizeTierTabs")) F("sizeTierTabs").hidden = auto;
@@ -2389,8 +2448,23 @@ export function collectParams() {
     };
   }
   if (S.mode === "multiref") {
-    p.refs = refs.get().map((r) => ({ image: r.name, role: r.role, width: r.width, height: r.height }));
-    p.size_mode = F("autoSize").checked ? "auto" : "fixed"; p.pixels = 1024 * 1024; p.ref_pixels = +F("refPixels").value;
+    const eng = refEngine();
+    p.ref_engine = eng;
+    p.refs = refs.get().map((r) => ({ image: r.name, width: r.width, height: r.height }));
+    if (eng === "snapref") {
+      p.size_mode = "fixed";
+      const str = parseFloat(F("refSnapStr")?.value ?? "1.0");
+      const fid = parseFloat(F("refSnapFid")?.value ?? "1.0");
+      p.snapref = {
+        strength: Number.isFinite(str) ? Math.min(2, Math.max(0, str)) : 1.0,
+        fidelity: Number.isFinite(fid) ? Math.min(1, Math.max(0, fid)) : 1.0,
+        rembg: F("refSnapRembg") ? !!F("refSnapRembg").checked : true,
+      };
+    } else {
+      p.size_mode = F("autoSize").checked ? "auto" : "fixed";
+      p.pixels = 1024 * 1024;
+      p.ref_pixels = +(F("refPixels")?.value || 524288);
+    }
   }
   if (S.mode === "img2img") {
     p.denoise = num("denoise");
@@ -2465,8 +2539,8 @@ export function collectParams() {
   if (fam() === "moss" && p.pose_control && controlLora()) p.pose_control = { ...p.pose_control, adapter: controlLora().name };
   if (layOn() && !editOn() && !(fam() === "moss" && S.mode === "multiref")) { const boxes = lay.usable(); if (boxes.length) p.layout = boxes; }
   if (editOn()) p.moss_edit = "auto";
-  if (fam() === "moss" && S.mode === "multiref") p.moss_edit = F("refMossFormat")?.value || "auto";
-  if (fam() === "krea2" && S.mode === "multiref") {
+  if (fam() === "moss" && S.mode === "multiref" && refEngine() === "edit_lora") p.moss_edit = F("refMossFormat")?.value || "auto";
+  if (fam() === "krea2" && S.mode === "multiref" && refEngine() === "edit_lora") {
     p.krea2_style = {
       mode: F("refKrea2Mode")?.value || "recommended",
       fit: F("refKrea2Fit")?.value || "crop",
@@ -2508,7 +2582,7 @@ export function baseParams() {
 
 const FORM_IDS = ["promptPrefix", "prompt", "promptSuffix", "mossTardArtists", "mossTardMix", "mossTardStr", "negative", "width", "height", "autoSize", "denoise", "ipMethod", "ipArea", "ipGrow", "ipBlur", "ipAnyBoundary", "ipPad", "upModelOn", "upModel", "upScale", "upSamOn", "upSamDenoise", "upSamHandOn", "upSamHandDenoise", "upNvOn", "upNvScale", "upNvQuality", "upNvStyle", "upNvIntensity", "upNvLocalTone", "upNvLocalStruct", "upNvOutputMix", "upRefine", "upDenoise",
   "khRawModel", "khTurboModel", "khSteps", "khSplit", "khRawCfg", "khTurboCfg", "khShift",
-  "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
+  "hiresOn", "hiresScale", "hiresDenoise", "hiresUpscaler", "ctrlOn", "ctrlType", "ctrlPre", "ctrlStr", "ctrlEnd", "ctrlInvert", "ctrlMossDepth", "ctrlMossColor", "mossTe", "refMossFormat", "refKrea2Mode", "refKrea2Fit", "refKrea2Str", "refKrea2RefK", "refKrea2Primary", "refKrea2Ratio", "refSnapStr", "refSnapFid", "refSnapRembg", "model", "steps", "cfg", "sampler", "scheduler", "turboLora", "seed", "count", "refPixels",
   "stripTarget", "stripKeep", "stripRefine", "stripDenoise", "stripMerge", "stripExtra", "stripTags", "sheetReq",
   "opTop", "opBottom", "opLeft", "opRight", "opFeather", "autoDetail", "detailDenoise"];
 
@@ -2519,7 +2593,7 @@ const pendingSel = {};
 function collectForm() {
   rememberControlModels();
   const f = {
-    mode: S.mode, loras: S.loras, init: S.init, mask: S.mask, ctrl: S.ctrl, refs: refs.get(), sheetRef: S.sheetRef, layout: lay?.get() || [], locked: S.locked,
+    mode: S.mode, refEngine: refEngine(), loras: S.loras, init: S.init, mask: S.mask, ctrl: S.ctrl, refs: refs.get(), sheetRef: S.sheetRef, layout: lay?.get() || [], locked: S.locked,
     controlModels: { ...S.controlModels }, controlPreModels: { ...S.controlPreModels },
   };
   for (const id of FORM_IDS) { const e = F(id); if (e) f[id] = e.type === "checkbox" ? e.checked : (id in pendingSel ? pendingSel[id] : e.value); }
@@ -2546,6 +2620,7 @@ export function applyModeForm(f) {
   if (f.controlPreModels && typeof f.controlPreModels === "object") S.controlPreModels = { ...f.controlPreModels };
   if (f.init !== undefined) S.init = f.init;
   if (f.mask !== undefined) S.mask = f.mask;
+  if (f.refEngine !== undefined) setRefEngine(f.refEngine);
   if (f.refs !== undefined) refs.set(f.refs);
   if (f.sheetRef !== undefined) { S.sheetRef = f.sheetRef; showSheetRef(); }
   if (f.layout !== undefined) { lay.set(f.layout); layCount(); }
@@ -2717,6 +2792,14 @@ export function applyParams(p, withMode = true) {
     if (p.upscale.refine != null) F("upRefine").checked = !!p.upscale.refine;
   }
   if (p.ref_pixels) set("refPixels", p.ref_pixels);
+  if (p.mode === "multiref") {
+    setRefEngine(p.ref_engine === "snapref" ? "snapref" : "edit_lora");
+    if (p.snapref && typeof p.snapref === "object") {
+      if (p.snapref.strength != null) set("refSnapStr", p.snapref.strength);
+      if (p.snapref.fidelity != null) set("refSnapFid", p.snapref.fidelity);
+      if (p.snapref.rembg != null && F("refSnapRembg")) F("refSnapRembg").checked = !!p.snapref.rembg;
+    }
+  }
   if (p.control && !Array.isArray(p.control) && p.control.enabled) {
     set("ctrlType", p.control.type); set("ctrlPre", p.control.preprocess); set("ctrlStr", p.control.strength); set("ctrlEnd", p.control.end);
     if (p.control.invert != null) F("ctrlInvert").checked = !!p.control.invert;
@@ -2813,7 +2896,12 @@ function paramsToForm(p) {
     if (p.control.preprocess && p.control.preprocess_model) f.controlPreModels = { [p.control.preprocess]: p.control.preprocess_model };
   }
   if (p.layout?.length) f.layout = p.layout;
-  if (p.mode === "multiref" && p.refs) f.refs = p.refs.map((r) => ({ name: r.image, width: r.width, height: r.height, role: r.role || "person" }));
+  if (p.mode === "multiref" && p.refs) f.refs = p.refs.map((r) => ({ name: r.image, width: r.width, height: r.height }));
+  if (p.mode === "multiref" && p.ref_engine) f.refEngine = p.ref_engine;
+  if (p.mode === "multiref" && p.snapref) {
+    put("refSnapStr", p.snapref.strength); put("refSnapFid", p.snapref.fidelity);
+    if (p.snapref.rembg != null) f.refSnapRembg = !!p.snapref.rembg;
+  }
   if (p.mode === "multiref" && p.moss_edit) f.refMossFormat = p.moss_edit;
   if (p.mode === "multiref" && p.krea2_style) {
     put("refKrea2Mode", p.krea2_style.mode); put("refKrea2Fit", p.krea2_style.fit);
@@ -2892,26 +2980,30 @@ async function generate() {
   const full = (text) => fullPrompt(text);
   if (S.mode === "multiref") {
     if (fam() === "custom") {
-      // 工作流組：參考圖放進標了 {{ref1}}、{{ref2}}… 的 Load Image，提示詞不用 <image1> 標記
       if (!refs.get().length) return toast("請先加入至少一張參考圖", "err");
+    } else if (refEngine() === "snapref") {
+      if (fam() !== "moss") return toast("SnapRef 多圖參考僅支援 MOSS-Image 模型", "err");
+      const n = refs.get().length;
+      if (!n) return toast("請先加入至少一張參考圖", "err");
+      if (n > 4) return toast("SnapRef 多圖參考最多支援 4 張參考圖，請先移除多餘參考圖", "err");
     } else {
-      if (fam() !== "qwen21" && fam() !== "moss" && fam() !== "krea2") return toast("多圖參考只支援 Qwen 2.1、MOSS-Image 與 Krea 2 模型：請切換模型或按「換成 Qwen 2.1 Turbo」", "err");
+      if (fam() !== "moss" && fam() !== "krea2") return toast("編輯 LoRA 多圖參考僅支援 MOSS-Image 與 Krea 2 模型", "err");
       if (fam() === "krea2") {
         const n = refs.get().length;
-        if (!n) return toast("請先加入至少一張風格參考圖", "err");
+        if (!n) return toast("請先加入至少一張參考圖", "err");
         if (n > 2) return toast("Krea 2 風格參考最多支援 2 張參考圖，請先移除多餘參考圖", "err");
       } else {
         const bad = refs.check(full(p.prompt));
         if (bad) return toast(bad, "err");
-      }
-      if (fam() === "moss" && !hasMossEditLora()) {
-        if (mossEditLoraInList()) {
-          mountMossEditLora();
-          p.loras = collectParams().loras;
-          toast("已自動掛載 MOSS 編輯 LoRA", "ok");
-        } else if (typeof confirm === "function" && confirm("尚未掛載 MOSS 編輯 LoRA（chinoll/Moss-Image-Edit），MOSS 多圖參考需搭配編輯 LoRA 才能依參考圖改圖。\n\n按「確定」自動下載 chinoll Moss-Image-Edit（約 297 MB），或按「取消」仍照目前設定送出。")) {
-          mountMossEditLora(() => toast("下載好了，再按一次生成", "ok"));
-          return;
+        if (!hasMossEditLora()) {
+          if (mossEditLoraInList()) {
+            mountMossEditLora();
+            p.loras = collectParams().loras;
+            toast("已自動掛載 MOSS 編輯 LoRA", "ok");
+          } else if (typeof confirm === "function" && confirm("尚未掛載 MOSS 編輯 LoRA（chinoll/Moss-Image-Edit），按「確定」自動下載（約 297 MB），或按「取消」仍照目前設定送出。")) {
+            mountMossEditLora(() => toast("下載好了，再按一次生成", "ok"));
+            return;
+          }
         }
       }
     }

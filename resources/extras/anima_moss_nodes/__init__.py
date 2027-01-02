@@ -92,5 +92,13 @@ class AnimaMOSS4BCLIPLoader:
         return (wrap(clip, adapter),)
 
 
-NODE_CLASS_MAPPINGS = {"AnimaMOSS4BCLIPLoader": AnimaMOSS4BCLIPLoader}
-NODE_DISPLAY_NAME_MAPPINGS = {"AnimaMOSS4BCLIPLoader": "MOSS 4B 文字編碼器（繪匣）"}
+from .snapref_node import AnimaMossSnapRef
+
+NODE_CLASS_MAPPINGS = {
+    "AnimaMOSS4BCLIPLoader": AnimaMOSS4BCLIPLoader,
+    "AnimaMossSnapRef": AnimaMossSnapRef,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "AnimaMOSS4BCLIPLoader": "MOSS 4B 文字編碼器（繪匣）",
+    "AnimaMossSnapRef": "MOSS SnapRef 參考（繪匣）",
+}

@@ -41,6 +41,8 @@ pub const MOSS_4B_ADAPTER: &str = "moss_qwen35_4b_to_9b_1600_train.safetensors";
 pub const MOSS_VAE: &str = "flux2-vae.safetensors";
 /// MOSS 局部重繪轉接器（yijunwang2/moss-anypaint Rank-32 LoRA，放 models\loras\moss\）
 pub const MOSS_ANYPAINT_LORA: &str = "moss\\moss_anypaint_rank32.safetensors";
+/// MOSS SnapRef 單圖／多圖角色參考轉接器（0ppxnhximxr/SnapRef-Moss-PRE1，放 models\snapref_moss\）
+pub const MOSS_SNAPREF_ADAPTER: &str = "snapref_moss_v1_pre1.safetensors";
 /// Krea 2 局部重繪轉接器（yijunwang2/krea2-anypaint Rank-32 LoRA，放 models\loras\krea2\）
 pub const KREA2_ANYPAINT_LORA: &str = "krea2\\krea2_anypaint_rank32.safetensors";
 /// Krea 2（Comfy-Org/Krea-2 的 ComfyUI 版檔案，ComfyUI 0.43 內建支援）：Qwen3-VL-4B 文字編碼器（CLIPLoader type krea2）＋
@@ -2119,9 +2121,19 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             }
         }
         "multiref" => {
-            // 多圖參考：支援 Qwen 2.1（TextEncodeQwenImage21）、MOSS-Image（TextEncodeMOSSImageEdit + 編輯 LoRA）與 Krea 2（ComfyUI-Krea2-StyleTransfer 單圖／雙圖風格遷移）
-            if !q && !g.moss() && !g.krea2() {
-                return err("多圖參考只支援 Qwen 2.1、MOSS-Image 與 Krea 2 模型，請先在「模型」換成 Qwen 2.1、MOSS-Image 或 Krea 2");
+            // 多圖參考並行兩條路線：
+            // 1. edit_lora（編輯 LoRA）：僅支援 MOSS-Image（TextEncodeMOSSImageEdit）與 Krea 2（ComfyUI-Krea2-StyleTransfer）
+            // 2. snapref（SnapRef）：僅支援 MOSS-Image（AnimaMossSnapRef，1～4 張直出，可選 BiRefNet 自動去背）
+            let ref_engine = match s(p.get("ref_engine"), "edit_lora") {
+                "snapref" => "snapref",
+                _ => "edit_lora",
+            };
+            if ref_engine == "snapref" {
+                if !g.moss() {
+                    return err("SnapRef 多圖參考僅支援 MOSS-Image 模型");
+                }
+            } else if !g.moss() && !g.krea2() {
+                return err("編輯 LoRA 多圖參考僅支援 MOSS-Image 與 Krea 2 模型");
             }
             let refs: Vec<&Value> = match p.get("refs") {
                 Some(Value::Array(a)) => a
@@ -2134,21 +2146,65 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
             if refs.is_empty() {
                 return err("請先加入至少一張參考圖");
             }
-            if g.krea2() && refs.len() > 2 {
+            if ref_engine == "snapref" && refs.len() > 4 {
+                return err("SnapRef 多圖參考最多支援 4 張參考圖，請移除多餘參考圖");
+            }
+            if ref_engine != "snapref" && g.krea2() && refs.len() > 2 {
                 return err("Krea 2 風格參考（ComfyUI-Krea2-StyleTransfer）最多支援 2 張參考圖，請移除多餘參考圖");
             }
-            let auto = s(p.get("size_mode"), "auto") == "auto";
-            let (rw0, rh0) = image_size(&inp(&refs[0]["image"]))?;
-            let default_px = if q { QWEN21_PIXELS } else { 1024.0 * 1024.0 };
+            let auto = if ref_engine == "snapref" {
+                s(p.get("size_mode"), "fixed") == "auto"
+            } else {
+                s(p.get("size_mode"), "auto") == "auto"
+            };
             let (w0, h0) = if auto {
-                fit_pixels(rw0, rh0, or_f(p, "pixels", default_px), step)
+                let (rw0, rh0) = image_size(&inp(&refs[0]["image"]))?;
+                fit_pixels(rw0, rh0, or_f(p, "pixels", 1024.0 * 1024.0), step)
             } else {
                 (
-                    snap(f(p.get("width"), 0.0), step, 256),
-                    snap(f(p.get("height"), 0.0), step, 256),
+                    snap(f(p.get("width"), 1024.0), step, 256),
+                    snap(f(p.get("height"), 1024.0), step, 256),
                 )
             };
-            let (model, pos, neg, lat) = if g.krea2() {
+            let (model, pos, neg, lat) = if ref_engine == "snapref" {
+                let mut model = model_chain(&mut g, p, vec![]);
+                let vae = g.vae();
+                let sr = p.get("snapref").filter(|v| v.is_object()).unwrap_or(&empty);
+                let strength = f(sr.get("strength"), 1.0).clamp(0.0, 2.0);
+                let fidelity = f(sr.get("fidelity"), 1.0).clamp(0.0, 1.0);
+                let rembg_on = sr.get("rembg").map(|v| truthy(Some(v))).unwrap_or(true);
+                let adapter = s(sr.get("adapter"), MOSS_SNAPREF_ADAPTER);
+                let bg_model = if rembg_on {
+                    Some(g.add(
+                        "LoadBackgroundRemovalModel",
+                        json!({"bg_removal_name": s(p.get("bg_model"), BG_MODEL)}),
+                    ))
+                } else {
+                    None
+                };
+                let mut kw = Map::new();
+                kw.insert("model".into(), model);
+                kw.insert("vae".into(), vae);
+                kw.insert(
+                    "adapter".into(),
+                    json!(if adapter.is_empty() { MOSS_SNAPREF_ADAPTER } else { adapter }),
+                );
+                kw.insert("strength".into(), json!(strength));
+                kw.insert("fidelity".into(), json!(fidelity));
+                for (idx, r) in refs.iter().take(4).enumerate() {
+                    let li = g.add("LoadImage", json!({"image": r["image"]}));
+                    kw.insert(format!("image_{}", idx + 1), li.clone());
+                    if let Some(bm) = &bg_model {
+                        let m = g.add("RemoveBackground", json!({"bg_removal_model": bm, "image": li}));
+                        kw.insert(format!("mask_{}", idx + 1), m);
+                    }
+                }
+                model = g.add("AnimaMossSnapRef", Value::Object(kw));
+                let pos = g.text(&prompt);
+                let neg = g.neg_text(&pos, &negative, f(p.get("cfg"), 0.0));
+                let lat = g.empty_latent(w0, h0);
+                (model, pos, neg, lat)
+            } else if g.krea2() {
                 let mut model = model_chain(&mut g, p, vec![]);
                 let lat = g.empty_latent(w0, h0);
                 let pos = g.text(&prompt);
@@ -2245,20 +2301,9 @@ pub fn build(p: &Value, input_dir: &Path, seed_offset: i64) -> R<(Map<String, Va
                     imgs.push(g.scale(&li, tw, th, "center", "lanczos"));
                 }
                 let model = model_chain(&mut g, p, vec![]);
-                let (pos, neg, lat) = if g.moss() {
-                    let fmt = moss_multiref_format(p)?;
-                    prompt = moss_ref_prompt(&prompt, &fmt);
-                    g.moss_edit_text(&prompt, &negative, &fmt, &imgs, w0, h0)
-                } else {
-                    let (a, b, mut c) = g.qtext(&prompt, &negative, &imgs);
-                    if !auto {
-                        c = g.add(
-                            "EmptyLatentImage",
-                            json!({"width": w0, "height": h0, "batch_size": 1}),
-                        );
-                    }
-                    (a, b, c)
-                };
+                let fmt = moss_multiref_format(p)?;
+                prompt = moss_ref_prompt(&prompt, &fmt);
+                let (pos, neg, lat) = g.moss_edit_text(&prompt, &negative, &fmt, &imgs, w0, h0);
                 (model, pos, neg, lat)
             };
             let smp = sample(
@@ -3029,13 +3074,70 @@ mod tests {
         let (n, _) = build(&a, &dir, 0).unwrap();
         assert_eq!(n.values().filter(|v| v["class_type"] == "AnimaLLLiteApply").count(), 2);
         assert_eq!(n.values().find(|v| v["class_type"] == "KSampler").unwrap()["inputs"]["denoise"], 1.0);
-        // Anima 仍不支援多圖參考，MOSS 則已支援多圖參考（TextEncodeMOSSImageEdit）
+        // Anima 與 Qwen 2.1 均不支援多圖參考（編輯 LoRA 僅 MOSS/Krea 2，SnapRef 僅 MOSS）
         let mut a_ref = p.clone();
         a_ref["family"] = json!("anima");
         a_ref["mode"] = json!("multiref");
         a_ref["refs"] = json!([{"image": "aw_test_moss_i2i.png"}]);
-        assert!(build(&a_ref, &dir, 0).unwrap_err().0.contains("只支援 Qwen 2.1、MOSS-Image 與 Krea 2"));
+        assert!(build(&a_ref, &dir, 0).unwrap_err().0.contains("編輯 LoRA 多圖參考僅支援 MOSS-Image 與 Krea 2"));
+        let mut q_ref = a_ref.clone();
+        q_ref["family"] = json!("qwen21");
+        assert!(build(&q_ref, &dir, 0).unwrap_err().0.contains("編輯 LoRA 多圖參考僅支援 MOSS-Image 與 Krea 2"));
         let _ = std::fs::remove_file(img);
+    }
+
+    #[test]
+    fn moss_multiref_snapref_graph() {
+        let dir = std::env::temp_dir();
+        let img1 = dir.join("aw_test_moss_sr1.png");
+        let img2 = dir.join("aw_test_moss_sr2.png");
+        image::RgbImage::new(832, 1216).save(&img1).unwrap();
+        image::RgbImage::new(1024, 1024).save(&img2).unwrap();
+        let mut p = json!({
+            "mode": "multiref", "ref_engine": "snapref",
+            "family": "moss", "model": "OneObsession_BASE_v2-INT8.safetensors",
+            "prompt": "silver hair girl smiling in a sunny cafe",
+            "negative": "worst quality", "seed": 7, "steps": 10, "cfg": 3.0,
+            "sampler": "euler", "scheduler": "sgm_uniform",
+            "size_mode": "fixed", "width": 1280, "height": 832,
+            "refs": [{"image": "aw_test_moss_sr1.png"}, {"image": "aw_test_moss_sr2.png"}],
+            "snapref": {"strength": 1.15, "fidelity": 0.85, "rembg": true}
+        });
+        let (n, info) = build(&p, &dir, 0).unwrap();
+        let sr = n.values().find(|v| v["class_type"] == "AnimaMossSnapRef").unwrap();
+        assert_eq!(sr["inputs"]["strength"], 1.15);
+        assert_eq!(sr["inputs"]["fidelity"], 0.85);
+        assert!(sr["inputs"]["image_1"].is_array());
+        assert!(sr["inputs"]["image_2"].is_array());
+        assert!(sr["inputs"]["mask_1"].is_array());
+        assert!(sr["inputs"]["mask_2"].is_array());
+        assert_eq!(n.values().filter(|v| v["class_type"] == "RemoveBackground").count(), 2);
+        assert!(!n.values().any(|v| v["class_type"] == "TextEncodeMOSSImageEdit"));
+        assert_eq!(info["width"], 1280);
+        assert_eq!(info["height"], 832);
+
+        // 關閉自動去背時不掛 RemoveBackground 與 mask
+        p["snapref"]["rembg"] = json!(false);
+        let (n2, _) = build(&p, &dir, 0).unwrap();
+        assert!(!n2.values().any(|v| v["class_type"] == "RemoveBackground"));
+        let sr2 = n2.values().find(|v| v["class_type"] == "AnimaMossSnapRef").unwrap();
+        assert!(sr2["inputs"].get("mask_1").is_none());
+
+        // SnapRef 僅支援 MOSS，Krea 2 與超過 4 張圖應報錯
+        let mut k_sr = p.clone();
+        k_sr["family"] = json!("krea2");
+        assert!(build(&k_sr, &dir, 0).unwrap_err().0.contains("SnapRef 多圖參考僅支援 MOSS-Image"));
+
+        let mut too_many = p.clone();
+        too_many["refs"] = json!([
+            {"image": "aw_test_moss_sr1.png"}, {"image": "aw_test_moss_sr2.png"},
+            {"image": "aw_test_moss_sr1.png"}, {"image": "aw_test_moss_sr2.png"},
+            {"image": "aw_test_moss_sr1.png"}
+        ]);
+        assert!(build(&too_many, &dir, 0).unwrap_err().0.contains("最多支援 4 張"));
+
+        let _ = std::fs::remove_file(img1);
+        let _ = std::fs::remove_file(img2);
     }
 
     #[test]

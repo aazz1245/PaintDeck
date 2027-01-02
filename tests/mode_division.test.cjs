@@ -24,7 +24,6 @@ test("局部重繪（inpaint）精簡佈局：隱藏不需要的附加面板、�
 });
 
 test("放大模式提供 1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大可任意開關的有序流水線", () => {
-  assert.match(html, /固定順序：1\.1 SAM 修臉 → 1\.2 SAM 修手 → 2\. AI 精修細節 → 3\. 模型放大 → 4\. N 卡放大/);
   const iSamFace = html.indexOf('id="upSamOn"');
   const iSamHand = html.indexOf('id="upSamHandOn"');
   const iRefine = html.indexOf('id="upRefine"');

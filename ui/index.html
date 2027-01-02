@@ -81,7 +81,7 @@
       <button data-mode="img2img" data-ic="i2i" type="button">圖生圖</button>
       <button data-mode="inpaint" data-ic="inpaint" type="button">局部重繪</button>
       <button data-mode="outpaint" data-ic="expand" type="button" title="把畫面往上下左右延伸出去：橫圖變直圖、補出被裁掉的身體或背景">擴圖</button>
-      <button data-mode="multiref" data-ic="multi" type="button" title="多張參考圖組合：換裝、換場景、照姿勢、合照…（Qwen 2.1）">多圖參考</button>
+      <button data-mode="multiref" data-ic="multi" type="button" title="多圖參考（編輯 LoRA：MOSS / Krea 2；SnapRef：MOSS）">多圖參考</button>
       <button data-mode="krea2_hybrid" data-ic="t2i" type="button" title="Krea 2 Hybrid 雙模型接力採樣：前段 Raw（帶 CFG 定構圖）＋後段 Turbo（免 CFG 精修），推薦 2K 出圖">Krea2 Hybrid</button>
       <button data-mode="upscale" data-ic="zoom" type="button">放大</button>
       <button data-mode="strip" data-ic="i2i" type="button" hidden></button>
@@ -91,13 +91,20 @@
       <button data-mode="rembg" data-ic="cutout" type="button">去背</button>
     </div>
 
+    <section class="group" id="refEngineBox" hidden>
+      <div class="piano row ref-engine-tabs" id="refEngineTabs" role="tablist" aria-label="多圖參考方式">
+        <button type="button" data-ref-engine="edit_lora" class="on" role="tab" aria-selected="true">編輯 LoRA</button>
+        <button type="button" data-ref-engine="snapref" role="tab" aria-selected="false">SnapRef</button>
+      </div>
+    </section>
+
     <section class="group" id="modelBox">
       <span class="lbl" data-silk="ENGINE">模型</span>
       <div class="cart-slot"><div class="cart-well" id="modelWell"><span class="cart-reels" aria-hidden="true"><i></i><i></i></span><select id="model" aria-label="模型"></select></div></div>
       <div id="turboRow"><span class="sub">加速 LoRA（只有非 turbo 模型需要）</span><select id="turboLora"><option value="">不使用（30 步、品質優先）</option></select></div>
       <div id="mossTeRow" hidden title="MOSS 用來讀提示詞的語言模型。4B 是社群做的省記憶體版（Qwen3.5-4B＋轉接器），記憶體少的電腦用；同一個種子畫出來會跟 9B 有點不一樣"><span class="sub">MOSS 文字編碼器</span><select id="mossTe"><option value="9b">9B（原版，最準）</option><option value="4b">4B（省記憶體）</option></select></div>
       <label class="check" id="mossEditRow" hidden title="提示詞寫要怎麼改（例如「把外套改成紅色，其他不變」）。要掛 MOSS 編輯 LoRA：預設的 chinoll Moss-Image-Edit 會自動掛上，Civitai 的編輯 LoRA 也能用"><input type="checkbox" id="mossEdit"> 照指令改圖：輸入圖當參考，照提示詞改（MOSS 編輯 LoRA，重繪固定 1）</label>
-      <div class="muted sm" id="modelHint"></div>
+      <div class="muted sm" id="modelHint" hidden></div>
       <div class="row gap wrap" id="exportRow"><button class="akey sm" id="readMeta" data-ic="rewind" type="button" title="拖一張圖進來，讀出它的提示詞、步數、取樣器、種子、模型、LoRA，可以直接套用（ComfyUI、WebUI、C 站原圖都看得懂）">讀圖片參數…</button><button class="akey sm" id="exportGraph" data-ic="floppy" type="button" title="把目前這個功能（照生成頁現在的設定）存成 ComfyUI 工作流，拿到 ComfyUI 改好再匯回來，就能取代內建的">拿去 ComfyUI 改…</button></div>
       <div class="warnbox sm" id="noModels" hidden>還沒有可以用的生圖模型（可能是安裝時跳過了下載那一步）。<a class="akey sm go" href="/setup#models">去下載模型</a></div>
       <!-- 加了外部模型資料夾、開著的 ComfyUI 還沒讀到（沒重開）：模型選單會缺模型，提醒重開（gen.js paintDirsPending） -->
@@ -125,7 +132,6 @@
         <div><span class="sub">Turbo CFG（後段）</span><input type="number" id="khTurboCfg" min="1" max="15" step="0.1" value="1"></div>
         <div class="span2"><span class="sub">Shift（ModelSamplingFlux 固定偏移）</span><input type="number" id="khShift" min="0" max="10" step="0.05" value="1.15"></div>
       </div>
-      <div class="muted sm">官方推薦：Raw 跑 0→2 步（CFG 2.5，空負面）＋ Turbo 接手 2→8 步（CFG 1.0，同種子），兩段固定 <code>shift 1.15</code>、<code>euler</code>／<code>simple</code>。LoRA 卡匣的 Krea 2 LoRA 會同時套用到兩段。</div>
     </section>
 
     <!-- 選了「⚙ 生圖工作流」才出現：照工作流每個節點的欄位長出來的參數面板（wfpanel.js） -->
@@ -154,51 +160,46 @@
 
     <section class="group" id="refBox" hidden>
       <div class="lbl" data-silk="REFS">參考圖 <span id="refCount"></span><button class="act" id="refPick" type="button">＋選檔案</button><button class="act" id="refFromGallery" type="button">從圖庫選</button></div>
-      <div class="notice" id="refFamilyWarn" hidden>多圖參考只支援 Qwen 2.1、MOSS-Image 與 Krea 2 模型。<button class="akey sm go" id="refSwitchModel" type="button">換成 Qwen 2.1 Turbo</button></div>
+      <div class="notice" id="refFamilyWarn" hidden>編輯 LoRA 僅支援 MOSS / Krea 2</div>
       <div class="row gap wrap" id="refMossRow" hidden>
-        <span class="sub inline">MOSS 編輯版面</span>
-        <select id="refMossFormat" class="sm" title="對應所使用的 MOSS 編輯 LoRA 訓練格式；chinoll/Moss-Image-Edit 請選預設或自動">
-          <option value="auto" selected>自動（依 LoRA 判斷，預設 Moss-Image-Edit）</option>
-          <option value="Moss-Image-Edit">chinoll (Moss-Image-Edit)</option>
+        <span class="sub inline">版面</span>
+        <select id="refMossFormat" class="sm" title="MOSS 編輯 LoRA 版面格式">
+          <option value="auto" selected>自動</option>
+          <option value="Moss-Image-Edit">Moss-Image-Edit</option>
           <option value="ai-toolkit">ai-toolkit</option>
           <option value="ai-toolkit (kv_cache off)">ai-toolkit (kv_cache off)</option>
         </select>
+        <span class="sub inline">清晰度</span>
+        <select id="refPixels" class="sm" title="第 2 張以後的參考圖像素上限">
+          <option value="262144">低</option><option value="524288" selected>中</option><option value="1048576">高</option>
+        </select>
         <button class="akey sm" id="refMossMount" type="button" title="檢查並掛載 chinoll/Moss-Image-Edit 編輯 LoRA">掛載編輯 LoRA</button>
-        <span class="muted sm" id="refMossHint">Base 版建議 30 步、CFG 3.5～4.0（euler＋normal／sgm_uniform），可直接使用 <code>image 1</code> 或 <code>&lt;image1&gt;</code>（自動轉換）。</span>
       </div>
       <div class="row gap wrap" id="refKrea2Row" hidden>
-        <span class="sub inline">Krea 2 風格參考</span>
-        <select id="refKrea2Mode" class="sm" title="recommended 為調好的低洩漏推薦檔；custom 可微調強度參數">
-          <option value="recommended" selected>推薦低洩漏檔 (recommended)</option>
-          <option value="custom">自訂參數 (custom)</option>
+        <select id="refKrea2Mode" class="sm" title="風格參考模式">
+          <option value="recommended" selected>推薦檔</option>
+          <option value="custom">自訂</option>
         </select>
         <select id="refKrea2Fit" class="sm" title="參考圖對齊目標畫幅的方式">
-          <option value="crop" selected>裁切 (crop)</option>
-          <option value="contain">留邊 (contain)</option>
-          <option value="stretch">拉伸 (stretch)</option>
+          <option value="crop" selected>裁切</option>
+          <option value="contain">留邊</option>
+          <option value="stretch">拉伸</option>
         </select>
-        <span class="sub inline">風格強度</span><input id="refKrea2Str" class="sm" type="number" min="0" max="2" step="0.05" value="1.0" style="width:4.8em">
-        <span class="sub inline">參考 K</span><input id="refKrea2RefK" class="sm" type="number" min="0" max="5" step="0.01" value="1.06" style="width:4.8em">
-        <span class="sub inline">雙圖主圖</span>
-        <select id="refKrea2Primary" class="sm" title="雙圖模式時指定哪張圖主導第一階段">
-          <option value="1" selected>第 1 張</option>
-          <option value="2">第 2 張</option>
+        <span class="sub inline">強度</span><input id="refKrea2Str" class="sm" type="number" min="0" max="2" step="0.05" value="1.0" style="width:4.4em">
+        <span class="sub inline">參考 K</span><input id="refKrea2RefK" class="sm" type="number" min="0" max="5" step="0.01" value="1.06" style="width:4.4em">
+        <span class="sub inline">主圖</span>
+        <select id="refKrea2Primary" class="sm" title="雙圖模式第一階段主圖">
+          <option value="1" selected>1</option>
+          <option value="2">2</option>
         </select>
-        <span class="sub inline">一階段比</span><input id="refKrea2Ratio" class="sm" type="number" min="0.05" max="0.95" step="0.05" value="0.75" style="width:4.8em" title="雙圖模式建議 0.70～0.80">
-        <span class="muted sm" id="refKrea2Hint">使用 <code>ComfyUI-Krea2-StyleTransfer</code>（支援 1～2 張風格參考圖，無需寫 <code>&lt;image1&gt;</code>；推薦 8 步、CFG 1、<code>euler_ancestral</code>＋<code>simple</code>）。</span>
+        <span class="sub inline">一階段比</span><input id="refKrea2Ratio" class="sm" type="number" min="0.05" max="0.95" step="0.05" value="0.75" style="width:4.4em">
+      </div>
+      <div class="row gap wrap" id="refSnapRow" hidden>
+        <span class="sub inline">強度</span><input id="refSnapStr" class="sm" type="number" min="0" max="2" step="0.05" value="1.0" style="width:4.4em" title="SnapRef 參考強度（0～2）">
+        <span class="sub inline">保真</span><input id="refSnapFid" class="sm" type="number" min="0" max="1" step="0.05" value="1.0" style="width:4.4em" title="SnapRef 參考保真度（0～1）">
+        <label class="check inline" title="使用本機 BiRefNet 自動去背並裁切人物主體"><input type="checkbox" id="refSnapRembg" checked> 自動去背</label>
       </div>
       <div class="ref-tray" id="refTray"></div>
-      <div class="muted sm">輸出的尺寸照第 1 張；角色選「底圖」的會自動排到第 1 張，構圖照它。點圖上的 <code>&lt;image1&gt;</code> 會插進提示詞（MOSS 會自動轉成 <code>image 1</code>）；拖曳卡片可換順序。也可以直接 Ctrl+V 貼上。</div>
-      <div class="muted sm">實測：<b>重新組一張圖</b>（人物＋衣服＋場景、合照）效果最好；鎖住底圖只改局部（例如只換衣服、背景完全不動）容易只改一半。</div>
-      <span class="sub">範本（會設好角色並寫好提示詞）</span>
-      <div class="chips" id="refTemplates"></div>
-      <div class="row gap wrap">
-        <button class="akey sm" id="refCompose" type="button" title="照每張圖選的角色，寫出一段指令到提示詞">依角色自動寫提示詞</button>
-        <span class="sub inline">參考圖清晰度</span>
-        <select id="refPixels" class="sm" title="第 2 張以後的參考圖縮到多大；越大越清楚、越慢">
-          <option value="262144">低（最快）</option><option value="524288" selected>中</option><option value="1048576">高（較慢）</option>
-        </select>
-      </div>
     </section>
 
     <section class="group" id="taggerSideBox" hidden>
@@ -262,7 +263,7 @@
           <input id="mossTardArtists" type="text" autocomplete="off" spellcheck="false" placeholder="輸入畫師（支援 5,002 畫師補全）：by chen bin, (by wlop:0.75), @mika pikazo" aria-label="MOSS-TARD 畫師填寫框">
           <div class="ac" id="acMossTardArtists"></div>
         </div>
-        <div class="muted sm mt-hint" id="mossTardHint">支援 <code>by 畫師</code>、<code>@畫師</code>、裸名與冒號權重 <code>(by wlop:0.8)</code>；自動走獨立畫師槽，與版面框 JSON 零衝突。</div>
+        <div class="muted sm mt-hint" id="mossTardHint" hidden></div>
       </div>
       <div id="lkRow" class="row wrap lk-row" hidden></div>
       <div class="scr prompt-scr">
@@ -270,7 +271,6 @@
         <div class="prompt-section" id="secPromptPrefix" data-part="prefix">
           <div class="prompt-section-lbl">
             <span class="badge">前綴</span>
-            <span class="dim">品質詞、畫風、相機視角</span>
           </div>
           <div class="ac-wrap hl-wrap">
             <div class="hl" id="promptPrefixHl" aria-hidden="true" translate="no"></div>
@@ -283,7 +283,6 @@
         <div class="prompt-section active" id="secPrompt" data-part="body">
           <div class="prompt-section-lbl">
             <span class="badge">主體</span>
-            <span class="dim">角色、外觀、服裝、動作、場景</span>
           </div>
           <div class="ac-wrap hl-wrap">
             <div class="hl" id="promptHl" aria-hidden="true" translate="no"></div>
@@ -296,7 +295,6 @@
         <div class="prompt-section" id="secPromptSuffix" data-part="suffix">
           <div class="prompt-section-lbl">
             <span class="badge">後綴</span>
-            <span class="dim">光影、細節增強、修飾標籤</span>
           </div>
           <div class="ac-wrap hl-wrap">
             <div class="hl" id="promptSuffixHl" aria-hidden="true" translate="no"></div>
@@ -313,13 +311,12 @@
       <div class="warn-line sm" id="promptWarn" hidden></div>
 
       <details class="pe lay-wrap" id="layBox" hidden>
-        <summary><span data-ic="comic" class="sic"></span>版面框 <span class="vfd sm" id="layCount" hidden></span><span class="muted sm">MOSS 專用：拉框指定角色、物件、文字放在畫面哪裡</span></summary>
-        <p class="muted sm lay-note">框會照位置畫進這張圖：點下面的畫面會跳出大視窗，在裡面拉框、寫每個框是誰／什麼。上面的提示詞是整張圖的描述（場景、氣氛、光線、畫風）；AI 改寫只改提示詞，框不會動。不畫框就是一般的 MOSS 生圖。</p>
+        <summary><span data-ic="comic" class="sic"></span>版面框 <span class="vfd sm" id="layCount" hidden></span></summary>
         <div id="layMount"></div>
       </details>
 
       <details class="pe" id="peBox">
-        <summary><span data-ic="rec" class="sic"></span>AI 改寫提示詞 <span class="muted sm">一句想法 → 完整提示詞，可以一直微調</span></summary>
+        <summary><span data-ic="rec" class="sic"></span>AI 改寫提示詞</summary>
         <div class="label-row"><span class="sub">想法（中文、英文都可以，一句話也行）</span><button class="link sm" id="peFromPrompt" type="button">從提示詞複製</button></div>
         <textarea id="peIdea" rows="2" placeholder="例如：黃昏的屋頂上，一位穿白色洋裝的女性回頭微笑，長髮被風吹起"></textarea>
         <div class="row gap wrap">
@@ -369,7 +366,7 @@
         </div>
         <div class="row gap"><span class="sub">用哪顆腦袋</span><select id="peBrain" class="sm" aria-label="AI 改寫用哪顆腦袋" title="本機＝下面選的通用模型；雲端＝生圖助手開的雲端機；API＝API 頁設好的連線（DeepSeek、GPT、Claude…）。API 頁「誰用哪顆腦袋」對照表裡「AI 改寫」有指定的話，以對照表為準"><option value="">本機（下面選的那顆）</option><option value="cloud">雲端（生圖助手的雲端機）</option></select></div>
         <div class="row gap"><span class="sub">用哪顆模型</span><select id="peGeneral" class="sm" aria-label="AI 改寫用哪顆通用模型" title="跟設定頁的「通用模型」是同一個設定：生圖助手、導演台分段也跟著換"><option value="auto">自動（有 35B 就用 35B）</option><option value="35b">35B（較聰明、吃記憶體）</option><option value="9b">9B（較快、省記憶體）</option></select></div>
-        <div class="muted sm"><span id="peModelNote">模型：通用模型 Qwen3.5-9B／Qwen3.6-35B（跟生圖助手同一顆）</span>。改寫時會暫時占用顯存，按「生成」前會自動釋放。</div>
+        <div class="muted sm" hidden><span id="peModelNote"></span></div>
         <div class="warnbox sm" id="peRetire" hidden></div>
       </details>
       <details class="fold" id="negDetails"><summary>負面提示詞</summary>
@@ -405,7 +402,7 @@
     <section class="group" id="denoiseBox" hidden>
       <span class="fader-row"><span class="name">重繪幅度</span><output id="denoiseOut" class="vfd"></output></span>
       <input type="range" id="denoise" min="0.05" max="1" step="0.05" aria-label="重繪幅度">
-      <div class="muted sm" id="denoiseHint"></div>
+      <div class="muted sm" id="denoiseHint" hidden></div>
     </section>
 
     <section class="group" id="inpaintBox" hidden>
@@ -441,23 +438,21 @@
       </div>
       <div class="op-preview" id="opPreview"><div class="op-orig" id="opOrig"></div><span class="op-info" id="opInfo"></span></div>
       <div><span class="fader-row"><span class="name">接縫柔化</span><output id="opFeatherOut" class="vfd"></output></span><input type="range" id="opFeather" min="0" max="200" step="8" aria-label="接縫柔化"></div>
-      <div class="muted sm">斜線區是要補出來的地方（單位：原圖像素）。提示詞寫整張圖要長什麼樣（例如補出來的腳、地板、天空）。Anima 用 LLLite 重繪接得最順；Qwen 2.1 會自動加一句「把灰邊延伸成場景」。</div>
     </section>
 
     <section class="group" id="upscaleBox" hidden>
       <span class="lbl" data-silk="UPSCALE">放大流水線</span>
-      <div class="muted sm">固定順序：1.1 SAM 修臉 → 1.2 SAM 修手 → 2. AI 精修細節 → 3. 模型放大 → 4. N 卡放大（可任意開關）</div>
-      <label class="check"><input type="checkbox" id="upSamOn"> <b>1.1 SAM 修臉</b><small class="muted">（SAM3 偵測臉部重畫）</small></label>
+      <label class="check"><input type="checkbox" id="upSamOn"> <b>1.1 SAM 修臉</b></label>
       <div id="upSamRow" hidden>
         <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="upSamDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修臉重繪幅度"></div>
-        <div><span class="sub">修臉通用提示詞<small class="muted">（全修臉入口共用；留空自動使用預設通用詞）</small></span><input type="text" id="upSamPrompt" value="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face" placeholder="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face"></div>
+        <div><span class="sub">修臉通用提示詞</span><input type="text" id="upSamPrompt" value="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face" placeholder="detailed eyes, beautiful detailed eyes, crisp eyelashes, detailed face"></div>
       </div>
-      <label class="check"><input type="checkbox" id="upSamHandOn"> <b>1.2 SAM 修手</b><small class="muted">（SAM3 偵測手部重畫）</small></label>
+      <label class="check"><input type="checkbox" id="upSamHandOn"> <b>1.2 SAM 修手</b></label>
       <div id="upSamHandRow" hidden>
         <div><span class="fader-row"><span class="name">修手重繪幅度</span><output id="upSamHandDenoiseOut" class="vfd">0.4</output></span><input type="range" id="upSamHandDenoise" min="0.2" max="0.7" step="0.05" value="0.4" aria-label="修手重繪幅度"></div>
-        <div><span class="sub">修手通用提示詞<small class="muted">（全修手入口共用；留空自動使用預設通用詞）</small></span><input type="text" id="upSamHandPrompt" value="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers" placeholder="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers"></div>
+        <div><span class="sub">修手通用提示詞</span><input type="text" id="upSamHandPrompt" value="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers" placeholder="detailed hands, well-drawn hands, five fingers, natural finger anatomy, delicate fingers"></div>
       </div>
-      <label class="check" id="upRefineWrap"><input type="checkbox" id="upRefine"> <b>2. AI 精修細節</b><small class="muted">（整圖 AI 擴散重繪，自動沿用原圖模型與提示詞）</small></label>
+      <label class="check" id="upRefineWrap"><input type="checkbox" id="upRefine"> <b>2. AI 精修細節</b></label>
       <div id="upRefineRow" hidden>
         <div><span class="fader-row"><span class="name">精修幅度</span><output id="upDenoiseOut" class="vfd">0.3</output></span><input type="range" id="upDenoise" min="0.1" max="0.6" step="0.05" value="0.3" aria-label="精修幅度"></div>
       </div>
@@ -466,7 +461,7 @@
         <div><span class="sub">放大模型</span><select id="upModel"></select></div>
         <div><span class="sub">倍率</span><select id="upScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
       </div>
-      <label class="check"><input type="checkbox" id="upNvOn"> <b>4. N 卡放大</b><small class="muted">（RTX VSR Pro + DLSS5 風格）</small></label>
+      <label class="check"><input type="checkbox" id="upNvOn"> <b>4. N 卡放大</b></label>
       <div id="upNvRow" hidden>
         <div class="grid2">
           <div><span class="sub">N 卡倍率</span><select id="upNvScale"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select></div>
@@ -496,13 +491,13 @@
         <div><span class="sub" id="stripTagsLbl"></span><input type="text" id="stripTags"></div>
       </div>
       <div><span class="sub" id="stripExtraLbl"></span><input type="text" id="stripExtra"></div>
-      <div class="muted sm" id="stripNote"></div>
+      <div class="muted sm" id="stripNote" hidden></div>
     </section>
 
     <section class="group" id="sheetBox" hidden>
       <span class="lbl" data-silk="SHEET">四視圖編輯</span>
-      <div class="row gap wrap"><button class="akey go" id="csOpen" type="button">＋ 做新角色設定圖</button><span class="muted sm">從一張圖或一段文字做出轉身圖＋臉部特寫，存成資產庫角色。下面是改現有設定圖。</span></div>
-      <div><span class="sub">常用要求（選了會填進下面的框，可以再改）</span>
+      <div class="row gap wrap"><button class="akey go" id="csOpen" type="button">＋ 做新角色設定圖</button></div>
+      <div><span class="sub">常用要求</span>
         <select id="sheetPreset">
           <option value="">— 挑一個 —</option>
           <option value="cloth">換成服裝參考圖的整套衣服</option>
@@ -511,10 +506,8 @@
           <option value="under">只剩內衣褲</option>
         </select>
       </div>
-      <div><span class="sub">修改要求（圖1＝上面的四視圖，圖2＝下面的服裝參考）</span><textarea id="sheetReq" rows="4" placeholder="例如：把图1中的上衣改成黑色，保留原有款式，其他内容不变。"></textarea></div>
-      <div class="drop small" id="sheetRefDrop"><img id="sheetRefImg" alt=""><div class="drop-hint">服裝參考圖（圖2，可空白）：拖曳或<button class="link" id="sheetRefPick" type="button">選擇檔案</button>、<button class="link" id="sheetRefGallery" type="button">從圖庫選</button>；點圖移除</div></div>
-      <div class="muted sm">要改哪件衣服要點名，例如「紅色西裝外套」；只寫「上衣」常常整張沒改。</div>
-      <div class="muted sm">照「Qwen21 四視圖編輯」工作流：你寫的要求外面會自動包一段「保持人物、姿勢、四視圖排版不變，各視角同步修改」。不用切模型，自動用 Qwen 2.1 官方 Turbo；生成頁選 Qwen 時改用那個模型和它的 LoRA。輸出約 160 萬像素、比例跟原圖一樣。</div>
+      <div><span class="sub">修改要求</span><textarea id="sheetReq" rows="4" placeholder="例如：把图1中的上衣改成黑色，保留原有款式，其他内容不变。"></textarea></div>
+      <div class="drop small" id="sheetRefDrop"><img id="sheetRefImg" alt=""><div class="drop-hint">服裝參考圖：<button class="link" id="sheetRefPick" type="button">選擇檔案</button>、<button class="link" id="sheetRefGallery" type="button">從圖庫選</button></div></div>
     </section>
   </div>
 
@@ -530,7 +523,7 @@
         </div>
       </details>
       <details class="fold sw" id="controlBox">
-        <summary><label class="check inline toggle"><input type="checkbox" id="ctrlOn"><span>構圖控制<small>照另一張圖的線條或深度</small></span></label></summary>
+        <summary><label class="check inline toggle"><input type="checkbox" id="ctrlOn"><span>構圖控制</span></label></summary>
         <div class="grid2">
           <div id="ctrlTypeWrap"><span class="sub">控制類型</span><select id="ctrlType">
             <option value="any">邊緣／線條（通用）</option><option value="lineart">線稿</option>
@@ -542,18 +535,16 @@
           <div><span class="fader-row"><span class="name">強度</span><output id="ctrlStrOut" class="vfd"></output></span><input type="range" id="ctrlStr" min="0.2" max="1.5" step="0.05" aria-label="強度"></div>
           <div><span class="fader-row"><span class="name">結束點</span><output id="ctrlEndOut" class="vfd"></output></span><input type="range" id="ctrlEnd" min="0.2" max="1" step="0.05" aria-label="結束點"></div>
         </div>
-        <div class="muted sm" id="ctrlSizeHint" hidden>2.9B 深度 Auto Remap：自動映射 LLLite 層數以相容 Anima 2.9B，建議結束點設為 1.0。</div>
-        <label class="check" id="ctrlInvertRow"><input type="checkbox" id="ctrlInvert"> 反轉黑白（自動抽邊緣時建議開）</label>
+        <div class="muted sm" id="ctrlSizeHint" hidden></div>
+        <label class="check" id="ctrlInvertRow"><input type="checkbox" id="ctrlInvert"> 反轉黑白</label>
         <!-- MOSS（2026-10-31）：ComfyUI 0.43 內建的色彩／深度控制，同一張參考圖自動算深度圖、轉成色塊圖（gen.js collectParams → moss_control） -->
-        <div id="ctrlMossRow" hidden><label class="check inline"><input type="checkbox" id="ctrlMossDepth" checked> 照深度（姿勢、前後位置）</label>
-          <label class="check inline"><input type="checkbox" id="ctrlMossColor" checked> 照色塊（每個東西放哪裡）</label>
-          <div class="muted sm">MOSS 照參考圖的姿勢和構圖從頭畫，內容照提示詞。照片類參考圖結束點用 1；3D 人偶這種合成圖用 0.5 比較不會畫成人偶</div></div>
-        <div class="drop small" id="ctrlDrop"><img id="ctrlImg" alt=""><div class="drop-hint">控制圖：拖曳或<button class="link" id="ctrlPick" type="button">選擇檔案</button><button class="link" id="ctrlSketch" type="button" hidden>自己畫草圖</button>（留空＝用輸入圖）</div></div>
+        <div id="ctrlMossRow" hidden><label class="check inline"><input type="checkbox" id="ctrlMossDepth" checked> 照深度</label>
+          <label class="check inline"><input type="checkbox" id="ctrlMossColor" checked> 照色塊</label></div>
+        <div class="drop small" id="ctrlDrop"><img id="ctrlImg" alt=""><div class="drop-hint">控制圖：<button class="link" id="ctrlPick" type="button">選擇檔案</button><button class="link" id="ctrlSketch" type="button" hidden>畫草圖</button></div></div>
       </details>
       <details class="fold sw" id="detailBox" hidden>
-        <summary><label class="check inline toggle"><input type="checkbox" id="autoDetail"><span>生成後自動修臉<small>找出每張臉放大重畫（SAM3）</small></span></label></summary>
+        <summary><label class="check inline toggle"><input type="checkbox" id="autoDetail"><span>生成後自動修臉</span></label></summary>
         <div><span class="fader-row"><span class="name">修臉重繪幅度</span><output id="detailDenoiseOut" class="vfd"></output></span><input type="range" id="detailDenoise" min="0.2" max="0.7" step="0.05" aria-label="修臉重繪幅度"></div>
-        <div class="muted sm">每張圖畫完會再排一張「修細節」：臉的部分裁下來放大到約 100 萬像素重畫、再貼回去，原圖也會留著。第一次要載入偵測模型（SAM3.1，1.7GB），多等十幾秒。只想修某一張：大圖下面「玩法… → 修臉／修手」。</div>
       </details>
       <div class="row gap wrap play-tools">
         <button class="akey sm" id="xyOpen" data-ic="cmp" type="button" title="一次比較兩種設定：種子、步數、CFG、取樣器、LoRA 強度、提示詞替換…，畫完拼成一張表">X/Y 對照表</button>
@@ -661,7 +652,6 @@
         </div>
       </div>
       <div class="booru-grid" id="booruGrid"></div>
-      <div class="muted sm booru-tip">💡 點選圖片直接將提示詞填入「主體提示詞」；滑鼠懸浮預覽大圖與提示詞；按「🖼️ 輸入圖」可直接圖生圖。</div>
     </section>
     <div class="booru-splitter" id="booruSplitter" hidden title="拖曳調整畫廊寬度（雙擊重設寬度）"></div>
 
@@ -2065,7 +2055,7 @@
     <span class="st-ram">記憶體 <span class="a" id="ramText">—</span></span><span class="sep"></span>
     <span class="st-disk"><span class="a" id="diskText">—</span></span><span class="sep"></span>
     <span class="st-pe" id="peText">AI 改寫 待機</span>
-    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.5</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
+    <span class="r a" id="qtxt">佇列 0</span><span class="sep"></span><span id="verText">V1.2.6</span><button type="button" class="akey sm" id="updateNotice" hidden></button>
   </footer>
 </div>
 

@@ -1,6 +1,6 @@
 # 本机 ComfyUI 模型、LoRA 与插件完整清单
 
-> 自动盘点时间：`2027-01-02 00:44`  
+> 自动盘点时间：`2027-01-02 14:53`  
 > **链接收录原则**：
 > - **模型 / LoRA**：优先从本地 LoRA 管理器元数据（`.metadata.json` / `.civitai.info`）提取 Civitai 原始链接，并结合 PaintDeck／ComfyUI-Manager 清单与已核验的 Hugging Face／GitHub 官方仓库补齐原始下载地址；纯本地、自训或无可靠公开源的条目仅写名称，不臆造链接。
 > - **ComfyUI 插件**：从各插件 `.git/config` 或 `pyproject.toml` 直接提取 GitHub 官方仓库地址；PaintDeck 内置本地节点统一指向 [aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)。
@@ -10,9 +10,9 @@
 | 类别 | 总数量 | 已附原始链接 | 仅名称（本地／无链接） |
 |---|---:|---:|---:|
 | **LoRA 模型** | 126 | 123 | 3 |
-| **主模型与组件** | 86 | 65 | 21 |
+| **主模型与组件** | 87 | 66 | 21 |
 | **ComfyUI 插件** | 44 | 44 | 0 |
-| **合计** | **256** | **232** | **24** |
+| **合计** | **257** | **233** | **24** |
 
 ---
 
@@ -236,7 +236,7 @@
 
 ---
 
-## 二、主模型与功能组件清单（共 86 个，含原始链接 65 个）
+## 二、主模型与功能组件清单（共 87 个，含原始链接 66 个）
 
 ### 扩散主模型（Diffusion Models / UNET） — `models/diffusion_models`（13）
 
@@ -399,6 +399,12 @@
 | depth_anything_3_mono_large | `depth_anything_3_mono_large.safetensors` | 1.24 GB | [HuggingFace 仓库](https://huggingface.co/Comfy-Org/Depth-Anything-3) · [原始直链](https://huggingface.co/Comfy-Org/Depth-Anything-3/resolve/1aaeea516f22fb2f4c7fae761c8ed470c6cf9f93/geometry_estimation/depth_anything_3_mono_large.safetensors) |
 | depth_anything_DA3NESTED_GIANT_LARGE | `depth_anything_DA3NESTED_GIANT_LARGE.safetensors` | 6.30 GB | — |
 
+### SnapRef 角色参考适配器（SnapRef Moss） — `models/snapref_moss`（1）
+
+| 名称 | 相对路径 | 大小 | 原始下载／仓库链接 |
+|---|---|---:|---|
+| snapref_moss_v1_pre1 | `snapref_moss_v1_pre1.safetensors` | 346.5 MB | [HuggingFace 仓库](https://huggingface.co/0ppxnhximxr/SnapRef-Moss-PRE1) · [原始直链](https://huggingface.co/0ppxnhximxr/SnapRef-Moss-PRE1/resolve/main/snapref_moss_v1_pre1.safetensors) |
+
 ---
 
 ## 三、ComfyUI 插件清单（共 44 个，含 GitHub 链接 44 个）
@@ -407,7 +413,7 @@
 |---:|---|---|
 | 1 | `anima_comic_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
 | 2 | `anima_h3_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
-| 3 | `anima_moss_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
+| 3 | `anima_moss_nodes` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点；内嵌精简版 `AnimaMossSnapRef`，核心源自 [ZUQAQ/ComfyUI-MOSS-MultiImage-Reference](https://github.com/ZUQAQ/ComfyUI-MOSS-MultiImage-Reference)） |
 | 4 | `anima_prompt_enhancer` | [https://github.com/aazz1245/PaintDeck](https://github.com/aazz1245/PaintDeck)（PaintDeck 内置本地节点） |
 | 5 | `cg-image-filter` | [https://github.com/chrisgoringe/cg-image-filter](https://github.com/chrisgoringe/cg-image-filter) |
 | 6 | `ComfyUI-Aaalice-Image-Picker` | [https://github.com/Aaalice233/ComfyUI-Aaalice-Image-Picker](https://github.com/Aaalice233/ComfyUI-Aaalice-Image-Picker) |
@@ -449,3 +455,6 @@
 | 42 | `WeiLin-Comfyui-Tools` | [https://github.com/weilin9999/WeiLin-Comfyui-Tools](https://github.com/weilin9999/WeiLin-Comfyui-Tools) |
 | 43 | `XB_ToolBox` | [https://github.com/wjluoxiao/XB_ToolBox](https://github.com/wjluoxiao/XB_ToolBox) |
 | 44 | `z-tipo-extension` | [https://github.com/KohakuBlueleaf/z-tipo-extension](https://github.com/KohakuBlueleaf/z-tipo-extension) |
+
+> **内置集成插件核心来源（已精简并入 `anima_moss_nodes/_snapref/`，无需额外整包安装）**：
+> - `ComfyUI-MOSS-MultiImage-Reference`（v2.0.0 / Apache-2.0）：[https://github.com/ZUQAQ/ComfyUI-MOSS-MultiImage-Reference](https://github.com/ZUQAQ/ComfyUI-MOSS-MultiImage-Reference)
